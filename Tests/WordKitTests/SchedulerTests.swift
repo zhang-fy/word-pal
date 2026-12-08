@@ -14,6 +14,7 @@ import FSRS
         card.state = .review
         card.scheduledDays = 10
         card.stability = 10
+        card.difficulty = 5 // FSRS-6 校验 difficulty ∈ [1,10]，0 会抛 invalidParam
         card.reps = 5
         let again = try scheduler.review(wordId: 1, card: card, rating: 1, recentRatings: [], now: now)
         let good = try scheduler.review(wordId: 1, card: card, rating: 3, recentRatings: [], now: now)
@@ -40,6 +41,7 @@ import FSRS
         card.state = .review
         card.scheduledDays = 30
         card.stability = 30
+        card.difficulty = 5 // FSRS-6 校验 difficulty ∈ [1,10]，0 会抛 invalidParam
         card.reps = 10
         let r = try scheduler.review(wordId: 1, card: card, rating: 3, recentRatings: [3, 3], now: now)
         #expect(r.status == .graduated)
@@ -53,6 +55,7 @@ import FSRS
         card.state = .review
         card.scheduledDays = 10
         card.stability = 10
+        card.difficulty = 5 // FSRS-6 校验 difficulty ∈ [1,10]，0 会抛 invalidParam
         card.reps = 5
         card.lapses = 3
         let r = try scheduler.review(wordId: 1, card: card, rating: 1, recentRatings: [], now: now)

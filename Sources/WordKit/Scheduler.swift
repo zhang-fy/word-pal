@@ -5,7 +5,7 @@ public struct Scheduler: Sendable {
     private let fsrs: FSRS
 
     public init(retention: Double = 0.9) {
-        self.fsrs = FSRS(parameters: FSRSParameters(requestRetention: retention))
+        self.fsrs = FSRS(parameters: FSRSParameters(requestRetention: retention, w: FSRSDefaults.defaultWv6))
     }
 
     public func newCard() -> Card {
