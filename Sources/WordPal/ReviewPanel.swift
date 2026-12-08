@@ -46,7 +46,7 @@ final class ReviewViewModel: ObservableObject {
 }
 
 @MainActor
-final class ReviewPanelController {
+final class ReviewPanelController: NSObject, NSWindowDelegate {
     static let shared = ReviewPanelController()
     let viewModel = ReviewViewModel()
     private var panel: NSPanel?
@@ -72,6 +72,7 @@ final class ReviewPanelController {
             // 沿用存词面板的携带修复：跨 Space 跟随，全屏辅助可见
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             p.contentView = NSHostingView(rootView: ReviewView(viewModel: viewModel))
+            p.delegate = self
             // 沿用存词面板先例：长原句/leech 提示触发内容增高 resize 时重算位置，保持屏幕中上方
             NotificationCenter.default.addObserver(
                 forName: NSWindow.didResizeNotification, object: p, queue: .main
@@ -110,6 +111,13 @@ final class ReviewPanelController {
     func close() {
         dismissTimer?.invalidate()
         panel?.orderOut(nil)
+    }
+
+    /// 携带修复（T9 审查裁决）：点红点关窗统一走 close() 清理 dismissTimer，再发顺延，
+    /// 避免计时器残留最长 60s 后补发 wordpalSnooze。
+    func windowWillClose(_ notification: Notification) {
+        close()
+        NotificationCenter.default.post(name: .wordpalSnooze, object: nil)
     }
 }
 

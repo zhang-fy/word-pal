@@ -31,5 +31,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         HotKeyManager.shared.start()
         CompanionPanelController.shared.start()
+        ReminderScheduler.shared.start()
     }
 }
