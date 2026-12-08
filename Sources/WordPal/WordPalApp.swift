@@ -16,6 +16,7 @@ struct WordPalApp: App {
                 state.reminderPaused.toggle()
             }
             Divider()
+            Button("词库") { WordListController.shared.show() }
             Button("打开数据目录") {
                 NSWorkspace.shared.open(AppState.supportDirectory)
             }
