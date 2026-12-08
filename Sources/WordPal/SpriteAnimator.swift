@@ -15,6 +15,8 @@ final class SpriteAnimator: NSView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    isolated deinit { timer?.invalidate() }
+
     func setFrames(_ frames: [CGImage], fps: Double) {
         self.frames = frames
         self.fps = fps

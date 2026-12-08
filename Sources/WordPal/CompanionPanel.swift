@@ -97,7 +97,8 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
             self?.model.happy = false
-            self?.model.dueCount = 0
+            // 回落时取真实到期计数：复习结束仍有剩余到期词时角标/waving 应保留
+            self?.model.dueCount = AppState.shared.dueCount
             self?.refreshFrames()
             self?.updateVisibility()
         }
