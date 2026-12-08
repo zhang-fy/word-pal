@@ -14,7 +14,12 @@ extension Notification.Name {
 final class ReviewViewModel: ObservableObject {
     @Published var items: [(Word, Card)] = []
     @Published var index = 0
-    @Published var flipped = false
+    @Published var flipped = false {
+        didSet {
+            // 翻面属于用户操作：重置 60s 无操作自动收起计时（覆盖空格与按钮两条路径）
+            if flipped { ReviewPanelController.shared.resetDismissTimer() }
+        }
+    }
 
     var current: (Word, Card)? { items.indices.contains(index) ? items[index] : nil }
     var isLeech: Bool { (current?.0.leechCount ?? 0) >= 4 }
@@ -35,6 +40,7 @@ final class ReviewViewModel: ObservableObject {
             AppState.shared.refresh()
         } else {
             index += 1
+            ReviewPanelController.shared.resetDismissTimer()
         }
     }
 }
@@ -66,14 +72,32 @@ final class ReviewPanelController {
             // 沿用存词面板的携带修复：跨 Space 跟随，全屏辅助可见
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             p.contentView = NSHostingView(rootView: ReviewView(viewModel: viewModel))
+            // 沿用存词面板先例：长原句/leech 提示触发内容增高 resize 时重算位置，保持屏幕中上方
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.didResizeNotification, object: p, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let p = self.panel else { return }
+                    self.reposition(p)
+                }
+            }
             panel = p
         }
-        if let screen = NSScreen.main {
-            let f = screen.visibleFrame
-            let size = panel!.frame.size
-            panel!.setFrameOrigin(NSPoint(x: f.midX - size.width / 2, y: f.maxY - size.height - 100))
-        }
+        if let p = panel { reposition(p) }
         panel?.makeKeyAndOrderFront(nil)
+        resetDismissTimer()
+    }
+
+    private func reposition(_ p: NSPanel) {
+        guard let screen = p.screen ?? NSScreen.main else { return }
+        let f = screen.visibleFrame
+        let size = p.frame.size
+        p.setFrameOrigin(NSPoint(x: f.midX - size.width / 2, y: f.maxY - size.height - 100))
+    }
+
+    /// 重置 60s 无操作自动收起计时；show/翻面/评分推进均视为操作。
+    /// fileprivate 以便同文件的 ReviewViewModel 在翻面 didSet 中调用。
+    fileprivate func resetDismissTimer() {
         dismissTimer?.invalidate()
         dismissTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: false) { _ in
             Task { @MainActor in
