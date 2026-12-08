@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 import WordKit
@@ -24,10 +25,19 @@ final class AppState: ObservableObject {
 
     private init() {
         let dir = Self.supportDirectory
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        store = try! Store(path: dir.appendingPathComponent("wordpal.sqlite").path)
         petLibrary = PetLibrary(directory: dir.appendingPathComponent("Pets", isDirectory: true))
-        try? FileManager.default.createDirectory(at: petLibrary.directory, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: petLibrary.directory, withIntermediateDirectories: true)
+            store = try Store(path: dir.appendingPathComponent("wordpal.sqlite").path)
+        } catch {
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = "单词本数据库打开失败：\(error)"
+            alert.runModal()
+            NSApp.terminate(nil)
+            fatalError("单词本数据库打开失败：\(error)") // terminate 不返回；此处仅为满足初始化完备性
+        }
         refresh()
     }
 

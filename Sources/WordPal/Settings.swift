@@ -78,11 +78,27 @@ struct AppSettings {
                 kSecAttrService as String: "dev.zfy.wordpal.llm",
                 kSecAttrAccount as String: "apiKey",
             ]
-            SecItemDelete(query as CFDictionary)
-            guard !newValue.isEmpty else { return }
-            var add = query
-            add[kSecValueData as String] = Data(newValue.utf8)
-            SecItemAdd(add as CFDictionary, nil)
+            // 空值：删除（不存在视为成功），失败不静默
+            guard !newValue.isEmpty else {
+                let status = SecItemDelete(query as CFDictionary)
+                if status != errSecSuccess && status != errSecItemNotFound {
+                    NSLog("WordPal: Keychain 删除 API key 失败 (OSStatus %d)", status)
+                }
+                return
+            }
+            // 非空值：upsert，先更新，不存在再新增，避免先删后加的丢 key 窗口
+            let data = Data(newValue.utf8)
+            let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            if status == errSecItemNotFound {
+                var add = query
+                add[kSecValueData as String] = data
+                let addStatus = SecItemAdd(add as CFDictionary, nil)
+                if addStatus != errSecSuccess {
+                    NSLog("WordPal: Keychain 写入 API key 失败 (OSStatus %d)", addStatus)
+                }
+            } else if status != errSecSuccess {
+                NSLog("WordPal: Keychain 更新 API key 失败 (OSStatus %d)", status)
+            }
         }
     }
 
