@@ -12,8 +12,13 @@ final class CaptureViewModel: ObservableObject {
     @Published var duplicates: Set<String> = []
     private var sentence = ""
     private var offlineMode = false
+    // 世代守卫：prepare()/新 submit 使旧在途请求失效，防跨面板会话污染
+    private var submitTask: Task<Void, Never>?
+    private var generation = 0
 
     func prepare() {
+        submitTask?.cancel()
+        generation += 1
         input = ""
         phase = .idle
         candidates = []
@@ -33,10 +38,14 @@ final class CaptureViewModel: ObservableObject {
     func submit() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        submitTask?.cancel()
+        generation += 1
+        let gen = generation
         phase = .loading
         let isSentence = text.contains(" ")
-        sentence = isSentence ? text : ""
-        Task {
+        // sentence 随本次请求捕获，仅在世代有效的状态写入时落库，避免与旧候选错配
+        let capturedSentence = isSentence ? text : ""
+        submitTask = Task {
             do {
                 let result: [CaptureCandidate]
                 if isSentence {
@@ -44,6 +53,7 @@ final class CaptureViewModel: ObservableObject {
                 } else {
                     result = [try await AppState.shared.llm.define(term: text)]
                 }
+                guard gen == generation, !Task.isCancelled else { return }
                 // 携带修复 3：按 term 去重（保持顺序），避免 ForEach id 冲突
                 var seen = Set<String>()
                 let unique = result.filter { seen.insert($0.term).inserted }
@@ -52,12 +62,15 @@ final class CaptureViewModel: ObservableObject {
                 duplicates = Set(try unique.map { $0.term }.filter {
                     try AppState.shared.store.word(forTerm: $0) != nil
                 })
+                sentence = capturedSentence
                 offlineMode = false
                 phase = .candidates
             } catch LLMError.notConfigured {
+                guard gen == generation, !Task.isCancelled else { return }
                 phase = .error("尚未配置 LLM API，请先在设置中填写（或断网单词兜底见下）")
                 offerOfflineFallback(text: text, isSentence: isSentence)
             } catch {
+                guard gen == generation, !Task.isCancelled else { return }
                 offerOfflineFallback(text: text, isSentence: isSentence)
             }
         }
@@ -69,6 +82,7 @@ final class CaptureViewModel: ObservableObject {
         } else {
             candidates = [CaptureCandidate(term: text)]
             selected = [text]
+            sentence = ""
             // 离线兜底同样标记重复词（term 有 UNIQUE 约束，confirm 会跳过）
             if (try? AppState.shared.store.word(forTerm: text)) != nil {
                 duplicates = [text]
