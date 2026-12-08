@@ -1,0 +1,33 @@
+import SwiftUI
+import AppKit
+import WordKit
+
+@main
+struct WordPalApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @ObservedObject private var state = AppState.shared
+
+    var body: some Scene {
+        MenuBarExtra {
+            Text("到期单词：\(state.dueCount) 个")
+            Button("刷新") { state.refresh() }
+            Button(state.reminderPaused ? "恢复提醒" : "暂停提醒") {
+                state.reminderPaused.toggle()
+            }
+            Divider()
+            Button("打开数据目录") {
+                NSWorkspace.shared.open(AppState.supportDirectory)
+            }
+            Button("退出") { NSApplication.shared.terminate(nil) }
+        } label: {
+            Image(systemName: state.dueCount > 0 ? "bell.badge" : "book")
+        }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+    }
+}

@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+swift build -c release
+APP="build/WordPal.app"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp .build/release/WordPal "$APP/Contents/MacOS/WordPal"
+cp scripts/Info.plist "$APP/Contents/Info.plist"
+codesign --force --sign - "$APP"
+echo "✅ $APP"
