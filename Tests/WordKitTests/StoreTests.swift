@@ -40,8 +40,39 @@ import FSRS
         try store.saveReview(wordId: id, card: r.card, entry: r.entry, status: r.status, leechCount: r.card.lapses)
         let ratings = try store.recentRatings(wordId: id, limit: 5)
         #expect(ratings == [3])
+        // 新卡插入时 due 即为当前时间：若 saveReview 未更新 card，60 秒后仍会到期。
+        // FSRS-6 good 后 due 至少在几分钟以后（短期步）或几天以后（长期），60 秒安全。
+        #expect(try store.dueWords(now: now.addingTimeInterval(60), limit: 5).isEmpty)
+        // status / leechCount 落库
+        let saved = try store.word(forTerm: "identity")
+        #expect(saved?.status == r.status)
+        #expect(saved?.leechCount == r.card.lapses)
+        // card.json 确实更新为复习后的卡（Card: Equatable，JSON 往返无损）
         let due = try store.dueWords(now: now.addingTimeInterval(86400 * 400), limit: 5)
         #expect(due.count == 1)
+        #expect(due.first?.1 == r.card)
+        // 用非默认值验证 status/leechCount 真被写入（上面 good 复习的 0/learning 与默认值相同，区分度不足）
+        let entry2 = ReviewEntry(wordId: id, rating: 1, reviewedAt: now.addingTimeInterval(1), scheduledDays: 0)
+        try store.saveReview(wordId: id, card: r.card, entry: entry2, status: .graduated, leechCount: 2)
+        let saved2 = try store.word(forTerm: "identity")
+        #expect(saved2?.status == .graduated)
+        #expect(saved2?.leechCount == 2)
+    }
+
+    @Test func testRecentRatingsOrderedOldestToNewest() throws {
+        let id = try store.insertWord(Word(term: "order"), card: scheduler.newCard())
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        // 插入顺序为评分 1、2、3，但时间顺序是 1、3、2：
+        // 验证按 reviewedAt（而非插入顺序/id）排序，且结果从旧到新。
+        let inserts: [(rating: Int, offset: TimeInterval)] = [(1, 10), (2, 30), (3, 20)]
+        for item in inserts {
+            let entry = ReviewEntry(wordId: id, rating: item.rating,
+                                    reviewedAt: base.addingTimeInterval(item.offset), scheduledDays: 0)
+            try store.saveReview(wordId: id, card: scheduler.newCard(), entry: entry, status: .learning, leechCount: 0)
+        }
+        #expect(try store.recentRatings(wordId: id, limit: 5) == [1, 3, 2])
+        // limit 截取的是【最近】的条数，返回仍从旧到新
+        #expect(try store.recentRatings(wordId: id, limit: 2) == [3, 2])
     }
 
     @Test func testNewWordsToday() throws {
