@@ -52,7 +52,12 @@ final class ReviewPanelController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var dismissTimer: Timer?
 
-    func show(items: [(Word, Card)]) {
+    /// 面板当前是否可见（tick 自动弹守卫用）
+    var isVisible: Bool { panel?.isVisible ?? false }
+
+    /// userInitiated：主动路径（伙伴点击/菜单栏"开始复习"）makeKey 可直接键盘操作；
+    /// 自动弹（tick）只 orderFront 不抢键盘焦点，用户点击面板后才成为 key window。
+    func show(items: [(Word, Card)], userInitiated: Bool) {
         guard !items.isEmpty else { return }
         viewModel.items = items
         viewModel.index = 0
@@ -85,7 +90,11 @@ final class ReviewPanelController: NSObject, NSWindowDelegate {
             panel = p
         }
         if let p = panel { reposition(p) }
-        panel?.makeKeyAndOrderFront(nil)
+        if userInitiated {
+            panel?.makeKeyAndOrderFront(nil)
+        } else {
+            panel?.orderFrontRegardless()
+        }
         resetDismissTimer()
     }
 

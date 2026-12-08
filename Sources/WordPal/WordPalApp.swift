@@ -11,6 +11,7 @@ struct WordPalApp: App {
         MenuBarExtra {
             Text("到期单词：\(state.dueCount) 个")
             Button("刷新") { state.refresh() }
+            Button("开始复习") { ReminderScheduler.shared.startReview(userInitiated: true) }
             Button(state.reminderPaused ? "恢复提醒" : "暂停提醒") {
                 state.reminderPaused.toggle()
             }
