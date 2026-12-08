@@ -16,6 +16,13 @@
 - SPM 首次 resolve 依赖需要网络：在沙盒中执行构建命令会失败，需用 `require_escalated` 提权运行（ justification 写明"SPM 拉取依赖"）。
 - 所有 `swift test` / `swift build` 命令工作目录均为仓库根 `/Users/zfy/codes/单词本`。
 
+
+**环境修正（Task 1 执行期裁决，适用于全部后续任务）：**
+- 本机 CLT 无 XCTest：所有测试改用 **swift-testing**。转换规则：`import XCTest` → `import Testing`；`final class XxxTests: XCTestCase` → `@Suite struct XxxTests`；`XCTAssertEqual(a,b)` → `#expect(a == b)`；`XCTAssertTrue/False(x)` → `#expect(x)` / `#expect(!x)`；`XCTAssertNil/NotNil` → `#expect(x == nil)` / `#expect(x != nil)`；`XCTAssertLessThan/GreaterThan` → `#expect(a < b)` / `#expect(a > b)`；`XCTAssertThrowsError(try expr) { error in ... }` → `#expect(throws: ...) { try expr }` 或 do/catch + `#expect`；`XCTFail(msg)` → `Issue.record(msg)`；`override func setUpWithError() throws` → `init() throws`；`override func tearDownWithError()` → `deinit`；测试方法加 `@Test`；async 测试直接 `@Test func x() async throws`。
+- 测试命令统一为：`swift test -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing`（可加 --filter）。
+- GRDB/SPM 缓存已就绪，后续任务不再全量下载。
+- `.gitignore` 已含 `.build/ .superpowers/ build/`；`Package.resolved` 已提交。
+
 **已核实的第三方 API（不要凭记忆改）：**
 - swift-fsrs：`FSRS(parameters: FSRSParameters(requestRetention: 0.9))`；`FSRSDefaults().createEmptyCard()`；`try fsrs.next(card: card, now: now, grade: .good)` 返回含 `.card` / `.log`；`Rating`：`.again=1 / .hard=2 / .good=3 / .easy=4`；`CardState`（库导出，勿自定义同名）：`.new / .learning / .review / .relearning`；`Card` 是 Codable，字段含 `due / stability / difficulty / elapsedDays / scheduledDays / learningSteps / reps / lapses / state / lastReview`。
 - GRDB：`DatabaseQueue(path:)`、`dbQueue.write { db in try db.execute(sql:arguments:) }`、`dbQueue.read { db in try Row.fetchAll(db, sql:arguments:) }`。
