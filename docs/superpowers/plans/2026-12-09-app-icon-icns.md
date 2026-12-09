@@ -25,4 +25,4 @@
 - [x] `Info.plist` 增加 `CFBundleIconFile` = `AppIcon`
 - [x] `make-app.sh` 在 Resources 复制 `assets/AppIcon.icns`
 - [x] `bash scripts/make-app.sh`；确认 `build/WordPal.app/Contents/Resources/AppIcon.icns` 存在
-- [ ] 提交；README 补一行图标/打包说明
+- [x] 提交；README 补一行图标/打包说明
