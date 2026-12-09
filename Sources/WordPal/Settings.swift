@@ -37,6 +37,10 @@ struct AppSettings {
         get { d.object(forKey: "clipboardPrefill") == nil ? true : d.bool(forKey: "clipboardPrefill") }
         set { d.set(newValue, forKey: "clipboardPrefill") }
     }
+    var hotkeyPreset: Int {
+        get { d.object(forKey: "hotkeyPreset") == nil ? 0 : d.integer(forKey: "hotkeyPreset") }
+        set { d.set(newValue, forKey: "hotkeyPreset") }
+    }
     var llmBaseURL: String {
         get { d.string(forKey: "llmBaseURL") ?? "" }
         set { d.set(newValue, forKey: "llmBaseURL") }

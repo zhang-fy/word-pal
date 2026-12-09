@@ -17,6 +17,7 @@ struct WordPalApp: App {
             }
             Divider()
             Button("词库") { WordListController.shared.show() }
+            Button("设置") { SettingsController.shared.show() }
             Button("打开数据目录") {
                 NSWorkspace.shared.open(AppState.supportDirectory)
             }
@@ -34,5 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HotKeyManager.shared.start()
         CompanionPanelController.shared.start()
         ReminderScheduler.shared.start()
+        // 自动化验收 / 调试：open …/WordPal.app --args --show-settings
+        if CommandLine.arguments.contains("--show-settings") {
+            DispatchQueue.main.async { SettingsController.shared.show() }
+        }
     }
 }
