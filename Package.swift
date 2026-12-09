@@ -23,5 +23,7 @@ let package = Package(
             .product(name: "HotKey", package: "HotKey"),
         ]),
         .testTarget(name: "WordKitTests", dependencies: ["WordKit"]),
+        // T8 存词 harness：桩 + 符号链接真源 CaptureViewModel，跑原 30 断言
+        .testTarget(name: "CaptureHarnessTests", dependencies: ["WordKit"]),
     ]
 )

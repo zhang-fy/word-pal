@@ -98,4 +98,31 @@ import FSRS
         #expect(w?.status == .learning)
         #expect(w?.leechCount == 0)
     }
+
+    @Test func testSpotCheckRevivesOldGraduated() throws {
+        let now = Date()
+        let id = try store.insertWord(Word(term: "old"), card: scheduler.newCard())
+        try store.setStatus(wordId: id, status: .graduated)
+        var card = scheduler.newCard()
+        card.due = now.addingTimeInterval(-86400 * 100)
+        card.lastReview = now.addingTimeInterval(-86400 * 100)
+        try store.saveReview(wordId: id, card: card,
+                             entry: ReviewEntry(wordId: id, rating: 3, reviewedAt: now.addingTimeInterval(-86400 * 100), scheduledDays: 30),
+                             status: .graduated, leechCount: 0)
+        let revived = try store.spotCheckGraduated(now: now, olderThanDays: 90)
+        #expect(revived == 1)
+        #expect(try store.word(id: id)?.status == .learning)
+        #expect(try store.dueWords(now: now, limit: 5).count == 1)
+    }
+
+    @Test func testRecentRatingsSameTimestampUsesIdDesc() throws {
+        let id = try store.insertWord(Word(term: "tie"), card: scheduler.newCard())
+        let ts = Date(timeIntervalSince1970: 1_800_000_000)
+        // 同时间戳插入评分 1 再 2：次级 id DESC 后「最近」为 2，旧→新返回 [1, 2]
+        for rating in [1, 2] {
+            let entry = ReviewEntry(wordId: id, rating: rating, reviewedAt: ts, scheduledDays: 0)
+            try store.saveReview(wordId: id, card: scheduler.newCard(), entry: entry, status: .learning, leechCount: 0)
+        }
+        #expect(try store.recentRatings(wordId: id, limit: 5) == [1, 2])
+    }
 }

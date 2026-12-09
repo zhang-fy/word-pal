@@ -1,0 +1,1 @@
+../../Sources/WordPal/CaptureViewModel.swift

@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 import WordKit
 
@@ -56,6 +57,8 @@ final class GeneralSettingsViewModel: ObservableObject {
     @Published var retention: Double
     @Published var prefill: Bool
     @Published var hotkey: Int
+    /// 开机启动（SMAppService）；CLT 无 @State，状态放 ViewModel。
+    @Published var launchAtLogin: Bool
 
     init() {
         let s = AppState.shared.settings
@@ -65,6 +68,7 @@ final class GeneralSettingsViewModel: ObservableObject {
         retention = s.retention
         prefill = s.clipboardPrefill
         hotkey = s.hotkeyPreset
+        launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 
     func reload() {
@@ -75,6 +79,19 @@ final class GeneralSettingsViewModel: ObservableObject {
         retention = s.retention
         prefill = s.clipboardPrefill
         hotkey = s.hotkeyPreset
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+        } catch {
+            // 用户拒绝/未批准等：回读系统真实状态
+            launchAtLogin = SMAppService.mainApp.status == .enabled
+            return
+        }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 }
 
@@ -110,6 +127,10 @@ struct GeneralSettingsTab: View {
             }
             Toggle("快捷键唤起时预填剪贴板英文", isOn: $viewModel.prefill)
                 .onChange(of: viewModel.prefill) { _, new in AppState.shared.settings.clipboardPrefill = new }
+            Toggle("开机启动", isOn: $viewModel.launchAtLogin)
+                .onChange(of: viewModel.launchAtLogin) { _, new in
+                    viewModel.setLaunchAtLogin(new)
+                }
         }
         .padding()
     }

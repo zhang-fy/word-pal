@@ -35,6 +35,23 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func tick() {
+        // 冷藏抽查：毕业 90 天未复习的词回来抽查一次
+        _ = try? AppState.shared.store.spotCheckGraduated(now: Date(), olderThanDays: 90)
+        // 断网兜底存的词，联网后自动补全释义（每 tick 最多 3 个）
+        if AppState.shared.settings.llmConfig.isConfigured {
+            let pending = (try? AppState.shared.store.pendingDefinitions()) ?? []
+            for word in pending.prefix(3) {
+                Task {
+                    if let c = try? await AppState.shared.llm.define(term: word.term) {
+                        try? AppState.shared.store.updateDefinition(
+                            wordId: word.id, phonetic: c.phonetic, pos: c.pos,
+                            contextMeaning: c.contextMeaning, generalMeaning: c.generalMeaning
+                        )
+                        AppState.shared.refresh()
+                    }
+                }
+            }
+        }
         let state = AppState.shared
         state.refresh()
         NotificationCenter.default.post(name: .wordpalDueChanged, object: nil, userInfo: ["count": state.dueCount])

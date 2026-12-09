@@ -130,10 +130,11 @@ public final class Store: @unchecked Sendable {
     }
 
     /// 返回最近 limit 条评分，按时间【从旧到新】排列（Scheduler 的 recentRatings 约定）。
+    /// 同时间戳时按 id DESC 次级排序，保证插入先后稳定可复现。
     public func recentRatings(wordId: Int64, limit: Int) throws -> [Int] {
         try dbQueue.read { db in
             let rows = try Row.fetchAll(db, sql: """
-                SELECT rating FROM review_log WHERE wordId = ? ORDER BY reviewedAt DESC LIMIT ?
+                SELECT rating FROM review_log WHERE wordId = ? ORDER BY reviewedAt DESC, id DESC LIMIT ?
                 """, arguments: [wordId, limit])
             return rows.map { (row: Row) -> Int in row["rating"] }.reversed()
         }
@@ -184,6 +185,23 @@ public final class Store: @unchecked Sendable {
             try db.execute(sql: """
                 UPDATE word SET phonetic = ?, pos = ?, contextMeaning = ?, generalMeaning = ?, needsDefinition = 0 WHERE id = ?
                 """, arguments: [phonetic, pos, contextMeaning, generalMeaning, wordId])
+        }
+    }
+
+    /// 毕业词超过 olderThanDays 未复习 → 回到学习中并立即到期（冷藏抽查）。返回处理数量。
+    public func spotCheckGraduated(now: Date, olderThanDays: Int) throws -> Int {
+        let cutoff = now.addingTimeInterval(-Double(olderThanDays) * 86400).timeIntervalSince1970
+        return try dbQueue.write { db in
+            let ids = try Int64.fetchAll(db, sql: """
+                SELECT word.id FROM word JOIN card ON card.wordId = word.id
+                WHERE word.status = 'graduated' AND card.dueAt < ?
+                """, arguments: [cutoff])
+            for id in ids {
+                try db.execute(sql: "UPDATE word SET status = 'learning' WHERE id = ?", arguments: [id])
+                try db.execute(sql: "UPDATE card SET dueAt = ? WHERE wordId = ?",
+                               arguments: [now.timeIntervalSince1970, id])
+            }
+            return ids.count
         }
     }
 }

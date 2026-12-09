@@ -41,7 +41,8 @@ struct WordListView: View {
 
     var filtered: [Word] {
         viewModel.search.isEmpty ? state.words : state.words.filter {
-            $0.term.localizedCaseInsensitiveContains(viewModel.search) || $0.contextMeaning.contains(viewModel.search)
+            $0.term.localizedCaseInsensitiveContains(viewModel.search)
+                || $0.contextMeaning.localizedCaseInsensitiveContains(viewModel.search)
         }
     }
 
