@@ -1,5 +1,4 @@
 import Foundation
-import Security
 import WordKit
 
 enum ReminderMode: Int, CaseIterable, Identifiable {
@@ -71,77 +70,14 @@ struct AppSettings {
         set { d.set(newValue, forKey: "companionY") }
     }
 
-    /// API Key：优先 Keychain；读失败绝不弹授权窗，回退 UserDefaults 镜像。
-    /// 原因：ad-hoc 每次 `codesign -` 签名变化，钥匙串会把新包当成「别的 App」反复要密码。
-    private static let apiKeyMirrorKey = "llmAPIKeyMirror"
-    private static let apiKeyService = "dev.zfy.wordpal.llm"
-    private static let apiKeyAccount = "apiKey"
+    /// API Key 只存 UserDefaults。
+    /// ad-hoc / 频繁重打包时写钥匙串会因签名变化反复弹「输入密码」；开发期不再触碰 Keychain。
+    /// 正式分发若有稳定 Developer ID，可再改回钥匙串。
+    private static let apiKeyStorageKey = "llmAPIKeyMirror"
 
     var llmAPIKey: String {
-        get {
-            if let key = Self.readKeychainSilently(), !key.isEmpty {
-                if d.string(forKey: Self.apiKeyMirrorKey) != key {
-                    d.set(key, forKey: Self.apiKeyMirrorKey)
-                }
-                return key
-            }
-            return d.string(forKey: Self.apiKeyMirrorKey) ?? ""
-        }
-        set {
-            d.set(newValue, forKey: Self.apiKeyMirrorKey)
-            Self.writeKeychainBestEffort(newValue)
-        }
-    }
-
-    /// 静默读：禁止弹出「始终允许」系统对话框（设置页 / 60s tick 都会读 key）。
-    private static func readKeychainSilently() -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: apiKeyService,
-            kSecAttrAccount as String: apiKeyAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-            kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    private static func writeKeychainBestEffort(_ newValue: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: apiKeyService,
-            kSecAttrAccount as String: apiKeyAccount,
-        ]
-        if newValue.isEmpty {
-            // 删旧项也可能要授权；失败只打日志，镜像已清
-            let status = SecItemDelete(query as CFDictionary)
-            if status != errSecSuccess && status != errSecItemNotFound {
-                NSLog("WordPal: Keychain 删除 API key 失败 (OSStatus %d)，已改用本地镜像", status)
-            }
-            return
-        }
-        let data = Data(newValue.utf8)
-        let attrs: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]
-        let update = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
-        if update == errSecSuccess { return }
-        if update == errSecItemNotFound {
-            var add = query
-            add[kSecValueData as String] = data
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            let addStatus = SecItemAdd(add as CFDictionary, nil)
-            if addStatus != errSecSuccess && addStatus != errSecDuplicateItem {
-                NSLog("WordPal: Keychain 写入失败 (OSStatus %d)，已保存到本地镜像", addStatus)
-            }
-            return
-        }
-        // 常见于重签后 ACL 不匹配：不弹窗、不强删，本地镜像已足够
-        NSLog("WordPal: Keychain 更新失败 (OSStatus %d)，已保存到本地镜像", update)
+        get { d.string(forKey: Self.apiKeyStorageKey) ?? "" }
+        set { d.set(newValue, forKey: Self.apiKeyStorageKey) }
     }
 
     var llmConfig: LLMConfig {
