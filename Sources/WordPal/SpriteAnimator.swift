@@ -18,18 +18,20 @@ final class SpriteAnimator: NSView {
     isolated deinit { timer?.invalidate() }
 
     func setFrames(_ frames: [CGImage], fps: Double) {
-        applyFrames(frames, fps: fps, resetIndex: true)
+        applyFrames(frames, fps: fps)
     }
 
     func setFramesIfNeeded(_ frames: [CGImage], fps: Double) {
-        if framesEqualIdentity(to: self.frames), abs(self.fps - fps) < 0.01 { return }
-        applyFrames(frames, fps: fps, resetIndex: true)
+        let sameCount = frames.count == self.frames.count
+        let sameRefs = sameCount && zip(frames, self.frames).allSatisfy { $0 === $1 }
+        if sameRefs, abs(self.fps - fps) < 0.01 { return }
+        applyFrames(frames, fps: fps)
     }
 
-    private func applyFrames(_ frames: [CGImage], fps: Double, resetIndex: Bool) {
+    private func applyFrames(_ frames: [CGImage], fps: Double) {
         self.frames = frames
         self.fps = fps
-        if resetIndex { index = 0 }
+        index = 0
         showFrame()
         timer?.invalidate()
         guard frames.count > 1 else { return }
