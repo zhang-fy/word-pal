@@ -9,6 +9,8 @@ final class CompanionModel: ObservableObject {
     @Published var hovering = false
     /// 拖动水平方向：nil 表示未在拖
     @Published var dragDirection: DragDirection?
+    /// 伙伴旁短暂提示（如「暂无到期词」）
+    @Published var toast: String?
     @Published var frames: [CGImage] = []
     @Published var fps: Double = 6
     @Published var hasPet = false
@@ -25,6 +27,7 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var frameCache: [String: [CGImage]] = [:]
     private var happyTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
     private var lastAnimKey: String?
 
     func start() {
@@ -197,6 +200,21 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
     func requestReviewFromClick() {
         NotificationCenter.default.post(name: .wordpalRequestReview, object: nil)
     }
+
+    func showToast(_ text: String) {
+        model.toast = text
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.2))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self else { return }
+                if self.model.toast == text {
+                    self.model.toast = nil
+                }
+            }
+        }
+    }
 }
 
 /// 承接悬停 / 拖动 / 单击，驱动跑步与互动动画。
@@ -267,7 +285,13 @@ struct CompanionView: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            if model.dueCount > 0 {
+            if let toast = model.toast {
+                Text(toast)
+                    .font(.caption)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Capsule().fill(Color.primary.opacity(0.12)))
+                    .allowsHitTesting(false)
+            } else if model.dueCount > 0 {
                 Text("\(model.dueCount) 个词想你啦")
                     .font(.caption)
                     .padding(.horizontal, 10).padding(.vertical, 4)

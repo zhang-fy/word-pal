@@ -80,6 +80,20 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
 
     func startReview(userInitiated: Bool) {
         let items = (try? AppState.shared.store.dueWords(now: Date(), limit: AppState.shared.settings.batchSize)) ?? []
+        if items.isEmpty {
+            // 自动弹路径保持安静；用户主动点伙伴/菜单时给反馈，避免像点了没反应
+            guard userInitiated else { return }
+            if AppState.shared.settings.reminderMode != .menuBarOnly {
+                CompanionPanelController.shared.showToast("暂时没有到期的词")
+            } else {
+                let alert = NSAlert()
+                alert.messageText = "暂无到期单词"
+                alert.informativeText = "现在没有需要复习的词，去存几个新词或稍后再来吧。"
+                alert.alertStyle = .informational
+                alert.runModal()
+            }
+            return
+        }
         ReviewPanelController.shared.show(items: items, userInitiated: userInitiated)
     }
 
