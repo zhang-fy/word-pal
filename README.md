@@ -7,6 +7,8 @@ macOS 桌面生词本：⌃⌥W 存词（支持整句 LLM 语境提取），FSRS
     bash scripts/make-app.sh
     open build/WordPal.app
 
+图标源图在 `assets/`；换图后可先跑 `bash scripts/build-icns.sh` 再打包。装到本机：把 `build/WordPal.app` 拖进「应用程序」。
+
 ## 使用
 
 1. 设置 → LLM：填 Base URL / 模型 / API Key（OpenAI 兼容）
