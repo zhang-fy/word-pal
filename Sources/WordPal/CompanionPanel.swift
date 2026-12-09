@@ -128,8 +128,9 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
 
     func dragMoved(deltaX: CGFloat, deltaY: CGFloat) {
         guard let p = panel else { return }
+        // NSEvent.deltaY：正值=鼠标上移；实测跟随窗口时需取反才与光标同向
         let next = clampedOrigin(
-            NSPoint(x: p.frame.origin.x + deltaX, y: p.frame.origin.y + deltaY),
+            NSPoint(x: p.frame.origin.x + deltaX, y: p.frame.origin.y - deltaY),
             size: p.frame.size
         )
         p.setFrameOrigin(next)
