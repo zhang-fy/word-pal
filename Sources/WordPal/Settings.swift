@@ -7,9 +7,9 @@ enum ReminderMode: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var label: String {
         switch self {
-        case .companionAndAuto: "伙伴 + 非全屏自动弹窗"
-        case .companionOnly: "仅伙伴提醒"
-        case .menuBarOnly: "仅菜单栏通知"
+        case .companionAndAuto: "伙伴+自动弹"
+        case .companionOnly: "仅伙伴"
+        case .menuBarOnly: "仅菜单栏"
         }
     }
 }
@@ -37,9 +37,18 @@ struct AppSettings {
         get { d.object(forKey: "clipboardPrefill") == nil ? true : d.bool(forKey: "clipboardPrefill") }
         set { d.set(newValue, forKey: "clipboardPrefill") }
     }
+    /// ≥0 为 HotKeyManager.presets 下标；`-1` 表示使用自定义 carbon 组合。
     var hotkeyPreset: Int {
         get { d.object(forKey: "hotkeyPreset") == nil ? 0 : d.integer(forKey: "hotkeyPreset") }
         set { d.set(newValue, forKey: "hotkeyPreset") }
+    }
+    var hotkeyCarbonKeyCode: Int {
+        get { d.integer(forKey: "hotkeyCarbonKeyCode") }
+        set { d.set(newValue, forKey: "hotkeyCarbonKeyCode") }
+    }
+    var hotkeyCarbonModifiers: Int {
+        get { d.integer(forKey: "hotkeyCarbonModifiers") }
+        set { d.set(newValue, forKey: "hotkeyCarbonModifiers") }
     }
     var llmBaseURL: String {
         get { d.string(forKey: "llmBaseURL") ?? "" }

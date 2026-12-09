@@ -1,4 +1,5 @@
 import AppKit
+import HotKey
 import ServiceManagement
 import SwiftUI
 import WordKit
@@ -14,12 +15,11 @@ final class SettingsController {
     func show() {
         if window == nil {
             let w = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 560, height: 460),
+                contentRect: NSRect(x: 0, y: 0, width: 560, height: 520),
                 styleMask: [.titled, .closable],
                 backing: .buffered, defer: false
             )
             w.title = "设置"
-            // 与词库/Capture/Review 一致：controller 强持有窗口，关闭仅 orderOut，避免 over-release
             w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView: SettingsView(general: general, llm: llm, pet: pet))
             w.center()
@@ -28,6 +28,8 @@ final class SettingsController {
         general.reload()
         llm.reload()
         pet.reload()
+        CompanionPanelController.shared.ensureOnScreen()
+        CompanionPanelController.shared.updateVisibility()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -40,31 +42,35 @@ struct SettingsView: View {
 
     var body: some View {
         TabView {
-            GeneralSettingsTab(viewModel: general).tabItem { Label("通用", systemImage: "gear") }
-            LLMSettingsTab(viewModel: llm).tabItem { Label("LLM", systemImage: "brain") }
-            PetSettingsTab(viewModel: pet).tabItem { Label("宠物", systemImage: "pawprint") }
+            CombinedSettingsTab(general: general, llm: llm)
+                .tabItem { Label("设置", systemImage: "gear") }
+            PetSettingsTab(viewModel: pet)
+                .tabItem { Label("宠物", systemImage: "pawprint") }
         }
-        .frame(width: 560, height: 460)
+        .frame(width: 560, height: 520)
     }
 }
 
-// 环境修正：本机 CLT 缺 SwiftUIMacros，@State 不可用；表单本地状态放入 @Published ViewModel。
+// MARK: - 通用 + LLM 一页
+
 @MainActor
 final class GeneralSettingsViewModel: ObservableObject {
     @Published var mode: ReminderMode
-    @Published var dailyLimit: Int
-    @Published var batchSize: Int
+    @Published var dailyLimitText: String
+    @Published var batchSizeText: String
     @Published var retention: Double
     @Published var prefill: Bool
     @Published var hotkey: Int
-    /// 开机启动（SMAppService）；CLT 无 @State，状态放 ViewModel。
     @Published var launchAtLogin: Bool
+    @Published var isRecordingHotkey = false
+    @Published var hotkeyHint = ""
+    private var keyMonitor: Any?
 
     init() {
         let s = AppState.shared.settings
         mode = s.reminderMode
-        dailyLimit = s.dailyNewLimit
-        batchSize = s.batchSize
+        dailyLimitText = String(s.dailyNewLimit)
+        batchSizeText = String(s.batchSize)
         retention = s.retention
         prefill = s.clipboardPrefill
         hotkey = s.hotkeyPreset
@@ -72,14 +78,43 @@ final class GeneralSettingsViewModel: ObservableObject {
     }
 
     func reload() {
+        stopRecordingHotkey()
         let s = AppState.shared.settings
         mode = s.reminderMode
-        dailyLimit = s.dailyNewLimit
-        batchSize = s.batchSize
+        dailyLimitText = String(s.dailyNewLimit)
+        batchSizeText = String(s.batchSize)
         retention = s.retention
         prefill = s.clipboardPrefill
         hotkey = s.hotkeyPreset
         launchAtLogin = SMAppService.mainApp.status == .enabled
+        hotkeyHint = ""
+    }
+
+    var customHotkeyTitle: String {
+        let s = AppState.shared.settings
+        if s.hotkeyPreset == HotKeyManager.customPresetTag,
+           s.hotkeyCarbonKeyCode > 0 {
+            let label = HotKeyManager.displayString(
+                carbonKeyCode: UInt32(s.hotkeyCarbonKeyCode),
+                carbonModifiers: UInt32(s.hotkeyCarbonModifiers)
+            )
+            return "自定义（\(label)）"
+        }
+        return "自定义…"
+    }
+
+    func commitDailyLimit() {
+        let n = Int(dailyLimitText.filter(\.isNumber)) ?? AppState.shared.settings.dailyNewLimit
+        let clamped = min(50, max(1, n))
+        dailyLimitText = String(clamped)
+        AppState.shared.settings.dailyNewLimit = clamped
+    }
+
+    func commitBatchSize() {
+        let n = Int(batchSizeText.filter(\.isNumber)) ?? AppState.shared.settings.batchSize
+        let clamped = min(20, max(1, n))
+        batchSizeText = String(clamped)
+        AppState.shared.settings.batchSize = clamped
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -87,52 +122,229 @@ final class GeneralSettingsViewModel: ObservableObject {
             if enabled { try SMAppService.mainApp.register() }
             else { try SMAppService.mainApp.unregister() }
         } catch {
-            // 用户拒绝/未批准等：回读系统真实状态
             launchAtLogin = SMAppService.mainApp.status == .enabled
             return
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
+
+    func onHotkeySelectionChanged(_ new: Int) {
+        if new == HotKeyManager.customPresetTag {
+            AppState.shared.settings.hotkeyPreset = HotKeyManager.customPresetTag
+            startRecordingHotkey()
+            return
+        }
+        stopRecordingHotkey()
+        AppState.shared.settings.hotkeyPreset = new
+        HotKeyManager.shared.apply(preset: new)
+        hotkeyHint = ""
+    }
+
+    func startRecordingHotkey() {
+        stopRecordingHotkey()
+        isRecordingHotkey = true
+        hotkeyHint = "按下组合键（需含 ⌃/⌥/⇧/⌘）…"
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            return self.handleRecordingKey(event)
+        }
+    }
+
+    func stopRecordingHotkey() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        isRecordingHotkey = false
+    }
+
+    private func handleRecordingKey(_ event: NSEvent) -> NSEvent? {
+        if event.keyCode == 53 { // Esc 取消录制
+            stopRecordingHotkey()
+            hotkey = AppState.shared.settings.hotkeyPreset
+            hotkeyHint = "已取消"
+            return nil
+        }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard !mods.isEmpty else {
+            hotkeyHint = "请加上修饰键后再试"
+            return nil
+        }
+        let code = UInt32(event.keyCode)
+        guard Key(carbonKeyCode: code) != nil else {
+            hotkeyHint = "无法识别该主键"
+            return nil
+        }
+        let carbonMods = mods.carbonFlags
+        AppState.shared.settings.hotkeyPreset = HotKeyManager.customPresetTag
+        AppState.shared.settings.hotkeyCarbonKeyCode = Int(code)
+        AppState.shared.settings.hotkeyCarbonModifiers = Int(carbonMods)
+        hotkey = HotKeyManager.customPresetTag
+        HotKeyManager.shared.applyCustom(carbonKeyCode: code, carbonModifiers: carbonMods)
+        let label = HotKeyManager.displayString(carbonKeyCode: code, carbonModifiers: carbonMods)
+        hotkeyHint = "已设为 \(label)"
+        stopRecordingHotkey()
+        objectWillChange.send()
+        return nil
+    }
 }
 
-struct GeneralSettingsTab: View {
-    @ObservedObject var viewModel: GeneralSettingsViewModel
+struct CombinedSettingsTab: View {
+    @ObservedObject var general: GeneralSettingsViewModel
+    @ObservedObject var llm: LLMSettingsViewModel
 
     var body: some View {
-        Form {
-            Picker("提醒模式", selection: $viewModel.mode) {
-                ForEach(ReminderMode.allCases) { Text($0.label).tag($0) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                generalSection
+                Divider()
+                llmSection
             }
-            .onChange(of: viewModel.mode) { _, new in
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var generalSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("通用").font(.headline)
+
+            LabeledContent("提醒") {
+                Picker("", selection: $general.mode) {
+                    ForEach(ReminderMode.allCases) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 220, alignment: .trailing)
+            }
+            .onChange(of: general.mode) { _, new in
                 AppState.shared.settings.reminderMode = new
                 CompanionPanelController.shared.updateVisibility()
             }
-            Picker("存词快捷键", selection: $viewModel.hotkey) {
-                ForEach(Array(HotKeyManager.presets.enumerated()), id: \.offset) { i, p in
-                    Text(p.label).tag(i)
+            if general.mode == .menuBarOnly {
+                Text("此模式会隐藏桌面伙伴")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            LabeledContent("快捷键") {
+                Picker("", selection: $general.hotkey) {
+                    ForEach(Array(HotKeyManager.presets.enumerated()), id: \.offset) { i, p in
+                        Text(p.label).tag(i)
+                    }
+                    Text(general.customHotkeyTitle).tag(HotKeyManager.customPresetTag)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 220, alignment: .trailing)
+            }
+            .onChange(of: general.hotkey) { _, new in
+                general.onHotkeySelectionChanged(new)
+            }
+            if general.isRecordingHotkey || !general.hotkeyHint.isEmpty {
+                HStack {
+                    Text(general.isRecordingHotkey ? "按下组合键…" : general.hotkeyHint)
+                        .font(.caption)
+                        .foregroundStyle(general.isRecordingHotkey ? Color.accentColor : .secondary)
+                    if general.isRecordingHotkey {
+                        Button("取消") {
+                            general.stopRecordingHotkey()
+                            general.hotkey = AppState.shared.settings.hotkeyPreset
+                            general.hotkeyHint = ""
+                        }
+                        .font(.caption)
+                    }
                 }
             }
-            .onChange(of: viewModel.hotkey) { _, new in
-                AppState.shared.settings.hotkeyPreset = new
-                HotKeyManager.shared.apply(preset: new)
-            }
-            Stepper("每日新词上限：\(viewModel.dailyLimit)", value: $viewModel.dailyLimit, in: 1...50)
-                .onChange(of: viewModel.dailyLimit) { _, new in AppState.shared.settings.dailyNewLimit = new }
-            Stepper("每次复习词数：\(viewModel.batchSize)", value: $viewModel.batchSize, in: 1...20)
-                .onChange(of: viewModel.batchSize) { _, new in AppState.shared.settings.batchSize = new }
-            VStack(alignment: .leading) {
-                Text("目标记忆保持率：\(Int(viewModel.retention * 100))%")
-                Slider(value: $viewModel.retention, in: 0.7...0.97, step: 0.01)
-                    .onChange(of: viewModel.retention) { _, new in AppState.shared.settings.retention = new }
-            }
-            Toggle("快捷键唤起时预填剪贴板英文", isOn: $viewModel.prefill)
-                .onChange(of: viewModel.prefill) { _, new in AppState.shared.settings.clipboardPrefill = new }
-            Toggle("开机启动", isOn: $viewModel.launchAtLogin)
-                .onChange(of: viewModel.launchAtLogin) { _, new in
-                    viewModel.setLaunchAtLogin(new)
+
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                HStack(spacing: 8) {
+                    Text("每日上限")
+                    TextField("", text: $general.dailyLimitText)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 56)
+                        .onSubmit { general.commitDailyLimit() }
                 }
+                HStack(spacing: 8) {
+                    Text("每次复习")
+                    TextField("", text: $general.batchSizeText)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 56)
+                        .onSubmit { general.commitBatchSize() }
+                }
+                Spacer(minLength: 0)
+            }
+            .onChange(of: general.dailyLimitText) { _, new in
+                if new.count > 3 { general.dailyLimitText = String(new.prefix(3)) }
+                if let n = Int(new), (1...50).contains(n) {
+                    AppState.shared.settings.dailyNewLimit = n
+                }
+            }
+            .onChange(of: general.batchSizeText) { _, new in
+                if new.count > 3 { general.batchSizeText = String(new.prefix(3)) }
+                if let n = Int(new), (1...20).contains(n) {
+                    AppState.shared.settings.batchSize = n
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("保持率 \(Int(general.retention * 100))%")
+                Slider(value: $general.retention, in: 0.7...0.97, step: 0.01)
+                    .onChange(of: general.retention) { _, new in AppState.shared.settings.retention = new }
+            }
+
+            Toggle("唤起时预填剪贴板英文", isOn: $general.prefill)
+                .onChange(of: general.prefill) { _, new in AppState.shared.settings.clipboardPrefill = new }
+            Toggle("开机启动", isOn: $general.launchAtLogin)
+                .onChange(of: general.launchAtLogin) { _, new in general.setLaunchAtLogin(new) }
         }
-        .padding()
+    }
+
+    private var llmSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("LLM").font(.headline)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Base URL")
+                TextField("", text: $llm.baseURL)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 480)
+                    .onChange(of: llm.baseURL) { _, new in AppState.shared.settings.llmBaseURL = new }
+                Text("如 https://api.deepseek.com/v1")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("模型")
+                TextField("", text: $llm.model)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 480)
+                    .onChange(of: llm.model) { _, new in AppState.shared.settings.llmModel = new }
+                Text("如 deepseek-chat")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("API Key")
+                SecureField("", text: $llm.apiKey)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 480)
+                    .onChange(of: llm.apiKey) { _, new in AppState.shared.settings.llmAPIKey = new }
+                Text("存于 Keychain，仅用于你主动提交的词或句")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack {
+                Button("测试连接") { llm.testConnection() }
+                Text(llm.testResult).font(.caption)
+            }
+            Text("兼容 OpenAI 接口：DeepSeek / 通义 / OpenAI 等均可。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -171,33 +383,12 @@ final class LLMSettingsViewModel: ObservableObject {
     }
 }
 
-struct LLMSettingsTab: View {
-    @ObservedObject var viewModel: LLMSettingsViewModel
-
-    var body: some View {
-        Form {
-            TextField("Base URL（如 https://api.deepseek.com/v1）", text: $viewModel.baseURL)
-                .onChange(of: viewModel.baseURL) { _, new in AppState.shared.settings.llmBaseURL = new }
-            TextField("模型（如 deepseek-chat）", text: $viewModel.model)
-                .onChange(of: viewModel.model) { _, new in AppState.shared.settings.llmModel = new }
-            SecureField("API Key（存 Keychain）", text: $viewModel.apiKey)
-                .onChange(of: viewModel.apiKey) { _, new in AppState.shared.settings.llmAPIKey = new }
-            HStack {
-                Button("测试连接") { viewModel.testConnection() }
-                Text(viewModel.testResult).font(.caption)
-            }
-            Text("兼容 OpenAI 接口：DeepSeek / 通义 / OpenAI 等均可。只发送你主动提交的词或句。")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .padding()
-    }
-}
+// MARK: - 宠物
 
 @MainActor
 final class PetSettingsViewModel: ObservableObject {
     @Published var importError = ""
     @Published var selectedPetId: String?
-    /// 设置页列表 idle 预览帧（按 pack.id）；避免在 View.body 里反复解码 spritesheet。
     @Published var previewFrames: [String: [CGImage]] = [:]
     static let previewFPS: Double = 6
 
@@ -225,6 +416,7 @@ final class PetSettingsViewModel: ObservableObject {
         AppState.shared.settings.selectedPetId = id
         selectedPetId = id
         CompanionPanelController.shared.refreshFrames()
+        CompanionPanelController.shared.updateVisibility()
     }
 
     func importPack() {
@@ -265,6 +457,7 @@ final class PetSettingsViewModel: ObservableObject {
             AppState.shared.refresh()
             reloadPreviews()
             CompanionPanelController.shared.refreshFrames()
+            CompanionPanelController.shared.updateVisibility()
         } catch {
             importError = "导入失败：\(error)"
             try? FileManager.default.removeItem(at: dest)

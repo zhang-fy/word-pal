@@ -35,7 +35,7 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         p.delegate = self
         p.contentView = NSHostingView(rootView: CompanionView(model: model))
         let s = AppState.shared.settings
-        p.setFrameOrigin(NSPoint(x: s.companionX, y: s.companionY))
+        p.setFrameOrigin(clampedOrigin(NSPoint(x: s.companionX, y: s.companionY), size: p.frame.size))
         panel = p
         refreshFrames()
         updateVisibility()
@@ -110,8 +110,30 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         if hidden {
             panel?.orderOut(nil)
         } else {
+            ensureOnScreen()
             panel?.orderFrontRegardless()
         }
+    }
+
+    /// 坐标落在所有屏 visibleFrame 之外时钳回主屏右下。
+    func ensureOnScreen() {
+        guard let p = panel else { return }
+        let origin = clampedOrigin(p.frame.origin, size: p.frame.size)
+        if origin != p.frame.origin {
+            p.setFrameOrigin(origin)
+            AppState.shared.settings.companionX = origin.x
+            AppState.shared.settings.companionY = origin.y
+        }
+    }
+
+    private func clampedOrigin(_ origin: NSPoint, size: NSSize) -> NSPoint {
+        let rect = NSRect(origin: origin, size: size)
+        if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(rect) }) {
+            return origin
+        }
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return origin }
+        let vf = screen.visibleFrame
+        return NSPoint(x: vf.maxX - size.width - 40, y: vf.minY + 40)
     }
 }
 
