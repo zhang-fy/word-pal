@@ -18,9 +18,18 @@ final class SpriteAnimator: NSView {
     isolated deinit { timer?.invalidate() }
 
     func setFrames(_ frames: [CGImage], fps: Double) {
+        applyFrames(frames, fps: fps, resetIndex: true)
+    }
+
+    func setFramesIfNeeded(_ frames: [CGImage], fps: Double) {
+        if framesEqualIdentity(to: self.frames), abs(self.fps - fps) < 0.01 { return }
+        applyFrames(frames, fps: fps, resetIndex: true)
+    }
+
+    private func applyFrames(_ frames: [CGImage], fps: Double, resetIndex: Bool) {
         self.frames = frames
         self.fps = fps
-        index = 0
+        if resetIndex { index = 0 }
         showFrame()
         timer?.invalidate()
         guard frames.count > 1 else { return }
@@ -47,6 +56,7 @@ struct SpriteView: NSViewRepresentable {
         return v
     }
     func updateNSView(_ nsView: SpriteAnimator, context: Context) {
-        nsView.setFrames(frames, fps: fps)
+        // 同引用则跳过，避免 SwiftUI 刷新时重置帧索引导致卡顿
+        nsView.setFramesIfNeeded(frames, fps: fps)
     }
 }

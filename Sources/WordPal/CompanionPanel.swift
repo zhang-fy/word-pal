@@ -6,9 +6,16 @@ import WordKit
 final class CompanionModel: ObservableObject {
     @Published var dueCount = 0
     @Published var happy = false
+    @Published var hovering = false
+    /// 拖动水平方向：nil 表示未在拖
+    @Published var dragDirection: DragDirection?
     @Published var frames: [CGImage] = []
     @Published var fps: Double = 6
     @Published var hasPet = false
+
+    enum DragDirection {
+        case left, right
+    }
 }
 
 @MainActor
@@ -18,6 +25,7 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var frameCache: [String: [CGImage]] = [:]
     private var happyTask: Task<Void, Never>?
+    private var lastAnimKey: String?
 
     func start() {
         let p = NSPanel(
@@ -25,16 +33,25 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false
         )
-        // 置顶 + 全屏辅助：与 Codex 桌宠类似，浮在普通窗口乃至全屏 App 之上
+        // 置顶 + 全屏辅助：与 Codex 桌宠类似
         p.level = .statusBar
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         p.backgroundColor = .clear
         p.isOpaque = false
         p.hasShadow = false
-        p.isMovableByWindowBackground = true
+        // 自定义拖动以切换跑步动画（不用系统 isMovableByWindowBackground）
+        p.isMovableByWindowBackground = false
         p.hidesOnDeactivate = false
         p.delegate = self
-        p.contentView = NSHostingView(rootView: CompanionView(model: model))
+
+        let chrome = CompanionChromeView(frame: NSRect(x: 0, y: 0, width: 140, height: 170))
+        chrome.controller = self
+        let hosting = NSHostingView(rootView: CompanionView(model: model))
+        hosting.frame = chrome.bounds
+        hosting.autoresizingMask = [.width, .height]
+        chrome.addSubview(hosting)
+        p.contentView = chrome
+
         let s = AppState.shared.settings
         p.setFrameOrigin(clampedOrigin(NSPoint(x: s.companionX, y: s.companionY), size: p.frame.size))
         panel = p
@@ -66,8 +83,16 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         return pets.first { $0.id == id } ?? pets.first
     }
 
+    /// 优先级：开心 > 拖动跑 > 悬停互动 > 到期招手 > 待机
     private var currentState: PetState {
         if model.happy { return .jumping }
+        if let dir = model.dragDirection {
+            return dir == .left ? .runningLeft : .runningRight
+        }
+        if model.hovering {
+            // 悬停：有到期继续招手，否则用 waiting 互动行（空行会回退 idle）
+            return model.dueCount > 0 ? .waving : .waiting
+        }
         return model.dueCount > 0 ? .waving : .idle
     }
 
@@ -75,11 +100,14 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         guard let pack = selectedPack else {
             model.hasPet = false
             model.frames = []
+            lastAnimKey = nil
             return
         }
         model.hasPet = true
         let state = currentState
         let key = pack.id + ":" + String(state.rawValue)
+        if key == lastAnimKey, !model.frames.isEmpty { return }
+        lastAnimKey = key
         if let cached = frameCache[key] {
             model.frames = cached
         } else {
@@ -87,7 +115,38 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
             frameCache[key] = frames
             model.frames = frames
         }
-        model.fps = state == .idle ? 6 : 8
+        model.fps = (state == .idle || state == .waiting) ? 6 : 8
+    }
+
+    func setHovering(_ on: Bool) {
+        guard model.hovering != on else { return }
+        model.hovering = on
+        if model.dragDirection == nil, !model.happy {
+            refreshFrames()
+        }
+    }
+
+    func dragMoved(deltaX: CGFloat, deltaY: CGFloat) {
+        guard let p = panel else { return }
+        let next = clampedOrigin(
+            NSPoint(x: p.frame.origin.x + deltaX, y: p.frame.origin.y + deltaY),
+            size: p.frame.size
+        )
+        p.setFrameOrigin(next)
+        AppState.shared.settings.companionX = next.x
+        AppState.shared.settings.companionY = next.y
+
+        let dir: CompanionModel.DragDirection = deltaX < 0 ? .left : .right
+        if model.dragDirection != dir {
+            model.dragDirection = dir
+            refreshFrames()
+        }
+    }
+
+    func endDrag() {
+        guard model.dragDirection != nil else { return }
+        model.dragDirection = nil
+        refreshFrames()
     }
 
     private func playHappy() {
@@ -98,7 +157,6 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
             self?.model.happy = false
-            // 回落时取真实到期计数：复习结束仍有剩余到期词时角标/waving 应保留
             self?.model.dueCount = AppState.shared.dueCount
             self?.refreshFrames()
             self?.updateVisibility()
@@ -106,7 +164,6 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
     }
 
     func updateVisibility() {
-        // 仅「仅菜单栏」隐藏伙伴；全屏/专注仍置顶展示（fullScreenAuxiliary）
         let hidden = AppState.shared.settings.reminderMode == .menuBarOnly
         if hidden {
             panel?.orderOut(nil)
@@ -116,7 +173,6 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// 坐标落在所有屏 visibleFrame 之外时钳回主屏右下。
     func ensureOnScreen() {
         guard let p = panel else { return }
         let origin = clampedOrigin(p.frame.origin, size: p.frame.size)
@@ -136,6 +192,73 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         let vf = screen.visibleFrame
         return NSPoint(x: vf.maxX - size.width - 40, y: vf.minY + 40)
     }
+
+    func requestReviewFromClick() {
+        NotificationCenter.default.post(name: .wordpalRequestReview, object: nil)
+    }
+}
+
+/// 承接悬停 / 拖动 / 单击，驱动跑步与互动动画。
+final class CompanionChromeView: NSView {
+    weak var controller: CompanionPanelController?
+    private var tracking: NSTrackingArea?
+    private var mouseDownPoint: NSPoint?
+    private var didDrag = false
+
+    override var isFlipped: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// 吞掉子视图（HostingView）命中，保证拖动/悬停都走本视图。
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        bounds.contains(point) ? self : nil
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .assumeInside],
+            owner: self,
+            userInfo: nil
+        )
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        Task { @MainActor in controller?.setHovering(true) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        Task { @MainActor in controller?.setHovering(false) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        mouseDownPoint = event.locationInWindow
+        didDrag = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        didDrag = true
+        // deltaY：正值表示鼠标上移，与 AppKit 窗口原点一致
+        Task { @MainActor in
+            controller?.dragMoved(deltaX: event.deltaX, deltaY: event.deltaY)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let wasDrag = didDrag
+        mouseDownPoint = nil
+        didDrag = false
+        Task { @MainActor in
+            if wasDrag {
+                controller?.endDrag()
+            } else {
+                controller?.requestReviewFromClick()
+            }
+        }
+    }
 }
 
 struct CompanionView: View {
@@ -148,10 +271,9 @@ struct CompanionView: View {
                     .font(.caption)
                     .padding(.horizontal, 10).padding(.vertical, 4)
                     .background(Capsule().fill(Color.accentColor.opacity(0.2)))
+                    .allowsHitTesting(false)
             }
-            Button {
-                NotificationCenter.default.post(name: .wordpalRequestReview, object: nil)
-            } label: {
+            Group {
                 if model.hasPet && !model.frames.isEmpty {
                     SpriteView(frames: model.frames, fps: model.fps)
                         .frame(width: 96, height: 104)
@@ -163,8 +285,9 @@ struct CompanionView: View {
                         .background(Circle().fill(Color.accentColor.opacity(0.15)))
                 }
             }
-            .buttonStyle(.plain)
+            .allowsHitTesting(false)
         }
         .frame(width: 140, height: 170, alignment: .bottom)
+        .allowsHitTesting(false) // 命中由 CompanionChromeView 统一处理
     }
 }
