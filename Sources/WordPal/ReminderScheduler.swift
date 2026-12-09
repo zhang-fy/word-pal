@@ -84,7 +84,7 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
             // 自动弹路径保持安静；用户主动点伙伴/菜单时给反馈，避免像点了没反应
             guard userInitiated else { return }
             if AppState.shared.settings.reminderMode != .menuBarOnly {
-                CompanionPanelController.shared.showToast("暂时没有到期的词")
+                CompanionPanelController.shared.showEmptyQueueToast()
             } else {
                 let alert = NSAlert()
                 alert.messageText = "暂无到期单词"

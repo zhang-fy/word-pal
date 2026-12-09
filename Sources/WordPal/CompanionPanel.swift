@@ -2,6 +2,14 @@ import AppKit
 import SwiftUI
 import WordKit
 
+/// 伙伴面板几何：略小于早期 96pt，更接近常见桌宠观感。
+enum CompanionLayout {
+    static let panelWidth: CGFloat = 112
+    static let panelHeight: CGFloat = 148
+    static let spriteWidth: CGFloat = 72
+    static let spriteHeight: CGFloat = 78
+}
+
 @MainActor
 final class CompanionModel: ObservableObject {
     @Published var dueCount = 0
@@ -11,6 +19,8 @@ final class CompanionModel: ObservableObject {
     @Published var dragDirection: DragDirection?
     /// 伙伴旁短暂提示（如「暂无到期词」）
     @Published var toast: String?
+    /// 气泡弹出动画开关（无 @State，用 ViewModel 驱动 spring）
+    @Published var toastPopped = false
     @Published var frames: [CGImage] = []
     @Published var fps: Double = 6
     @Published var hasPet = false
@@ -32,7 +42,7 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
 
     func start() {
         let p = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 140, height: 170),
+            contentRect: NSRect(x: 0, y: 0, width: CompanionLayout.panelWidth, height: CompanionLayout.panelHeight),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false
         )
@@ -47,7 +57,7 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         p.hidesOnDeactivate = false
         p.delegate = self
 
-        let chrome = CompanionChromeView(frame: NSRect(x: 0, y: 0, width: 140, height: 170))
+        let chrome = CompanionChromeView(frame: NSRect(x: 0, y: 0, width: CompanionLayout.panelWidth, height: CompanionLayout.panelHeight))
         chrome.controller = self
         let hosting = NSHostingView(rootView: CompanionView(model: model))
         hosting.frame = chrome.bounds
@@ -201,11 +211,37 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         NotificationCenter.default.post(name: .wordpalRequestReview, object: nil)
     }
 
+    private static let emptyQueueLines = [
+        "一个到期词都没有，摸鱼合法！",
+        "词库今天很乖，先去玩会儿～",
+        "空空如也～晚点再来找我复习吧",
+        "你存的词还在冬眠，先歇口气",
+        "零待办达成！我先打个滚～",
+        "没有到期词，但有我陪你发呆",
+    ]
+
+    func showEmptyQueueToast() {
+        showToast(Self.emptyQueueLines.randomElement()!)
+    }
+
     func showToast(_ text: String) {
-        model.toast = text
         toastTask?.cancel()
+        model.toastPopped = false
+        model.toast = text
         toastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.2))
+            // 下一拍再弹开，触发 spring
+            try? await Task.sleep(for: .milliseconds(30))
+            guard !Task.isCancelled else { return }
+            await MainActor.run { self?.model.toastPopped = true }
+            try? await Task.sleep(for: .seconds(2.4))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self else { return }
+                withAnimation(.easeIn(duration: 0.18)) {
+                    self.model.toastPopped = false
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self else { return }
@@ -284,35 +320,77 @@ struct CompanionView: View {
     @ObservedObject var model: CompanionModel
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 2) {
             if let toast = model.toast {
-                Text(toast)
-                    .font(.caption)
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Capsule().fill(Color.primary.opacity(0.12)))
+                CompanionSpeechBubble(text: toast)
+                    .scaleEffect(model.toastPopped ? 1 : 0.55, anchor: .bottom)
+                    .opacity(model.toastPopped ? 1 : 0)
+                    .offset(y: model.toastPopped ? 0 : 10)
+                    .rotationEffect(.degrees(model.toastPopped ? 0 : -6), anchor: .bottom)
+                    .animation(.spring(response: 0.38, dampingFraction: 0.55), value: model.toastPopped)
                     .allowsHitTesting(false)
             } else if model.dueCount > 0 {
                 Text("\(model.dueCount) 个词想你啦")
-                    .font(.caption)
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Capsule().fill(Color.accentColor.opacity(0.2)))
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.22)))
                     .allowsHitTesting(false)
             }
             Group {
                 if model.hasPet && !model.frames.isEmpty {
                     SpriteView(frames: model.frames, fps: model.fps)
-                        .frame(width: 96, height: 104)
+                        .frame(width: CompanionLayout.spriteWidth, height: CompanionLayout.spriteHeight)
                 } else {
                     Image(systemName: "cat.fill")
                         .resizable().scaledToFit()
-                        .frame(width: 64, height: 64)
-                        .padding(16)
+                        .frame(width: 48, height: 48)
+                        .padding(10)
                         .background(Circle().fill(Color.accentColor.opacity(0.15)))
                 }
             }
             .allowsHitTesting(false)
         }
-        .frame(width: 140, height: 170, alignment: .bottom)
+        .frame(width: CompanionLayout.panelWidth, height: CompanionLayout.panelHeight, alignment: .bottom)
         .allowsHitTesting(false) // 命中由 CompanionChromeView 统一处理
+    }
+}
+
+/// 俏皮一点的对话气泡（圆角 + 小三角）。
+struct CompanionSpeechBubble: View {
+    let text: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(text)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color(nsColor: .textColor))
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: CompanionLayout.panelWidth - 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor).opacity(0.96))
+                        .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
+                )
+            // 指向伙伴的小三角
+            Triangle()
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.96))
+                .frame(width: 12, height: 7)
+                .offset(y: -1)
+        }
+    }
+}
+
+private struct Triangle: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.midX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.closeSubpath()
+        return p
     }
 }

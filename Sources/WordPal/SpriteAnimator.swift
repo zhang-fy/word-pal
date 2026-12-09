@@ -53,7 +53,7 @@ struct SpriteView: NSViewRepresentable {
     let frames: [CGImage]
     let fps: Double
     func makeNSView(context: Context) -> SpriteAnimator {
-        let v = SpriteAnimator(frame: NSRect(x: 0, y: 0, width: 96, height: 104))
+        let v = SpriteAnimator(frame: NSRect(x: 0, y: 0, width: CompanionLayout.spriteWidth, height: CompanionLayout.spriteHeight))
         v.setFrames(frames, fps: fps)
         return v
     }
