@@ -176,15 +176,28 @@ struct LLMSettingsTab: View {
 final class PetSettingsViewModel: ObservableObject {
     @Published var importError = ""
     @Published var selectedPetId: String?
+    /// 设置页列表 idle 预览帧（按 pack.id）；避免在 View.body 里反复解码 spritesheet。
+    @Published var previewFrames: [String: [CGImage]] = [:]
+    static let previewFPS: Double = 6
 
     init() {
         selectedPetId = AppState.shared.settings.selectedPetId
+        reloadPreviews()
     }
 
     func reload() {
         importError = ""
         selectedPetId = AppState.shared.settings.selectedPetId
         AppState.shared.refresh()
+        reloadPreviews()
+    }
+
+    func reloadPreviews() {
+        var map: [String: [CGImage]] = [:]
+        for pack in AppState.shared.pets {
+            map[pack.id] = (try? AppState.shared.petLibrary.frames(pack: pack, state: .idle)) ?? []
+        }
+        previewFrames = map
     }
 
     func selectPet(_ id: String) {
@@ -229,6 +242,7 @@ final class PetSettingsViewModel: ObservableObject {
             }
             _ = try AppState.shared.petLibrary.validate(directory: dest)
             AppState.shared.refresh()
+            reloadPreviews()
             CompanionPanelController.shared.refreshFrames()
         } catch {
             importError = "导入失败：\(error)"
@@ -244,7 +258,11 @@ struct PetSettingsTab: View {
     var body: some View {
         VStack(alignment: .leading) {
             List(state.pets) { pack in
-                HStack {
+                HStack(spacing: 12) {
+                    if let frames = viewModel.previewFrames[pack.id], !frames.isEmpty {
+                        SpriteView(frames: frames, fps: PetSettingsViewModel.previewFPS)
+                            .frame(width: 48, height: 52)
+                    }
                     VStack(alignment: .leading) {
                         Text(pack.displayName).bold()
                         Text(pack.description).font(.caption).foregroundStyle(.secondary).lineLimit(1)
