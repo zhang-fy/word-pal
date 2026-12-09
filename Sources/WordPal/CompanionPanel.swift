@@ -25,8 +25,9 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false
         )
-        p.level = .floating
-        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        // 置顶 + 全屏辅助：与 Codex 桌宠类似，浮在普通窗口乃至全屏 App 之上
+        p.level = .statusBar
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         p.backgroundColor = .clear
         p.isOpaque = false
         p.hasShadow = false
@@ -105,8 +106,8 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
     }
 
     func updateVisibility() {
-        let mode = AppState.shared.settings.reminderMode
-        let hidden = mode == .menuBarOnly || SystemState.isSuppressed
+        // 仅「仅菜单栏」隐藏伙伴；全屏/专注仍置顶展示（fullScreenAuxiliary）
+        let hidden = AppState.shared.settings.reminderMode == .menuBarOnly
         if hidden {
             panel?.orderOut(nil)
         } else {

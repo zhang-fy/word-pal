@@ -222,7 +222,7 @@ struct CombinedSettingsTab: View {
                 CompanionPanelController.shared.updateVisibility()
             }
             if general.mode == .menuBarOnly {
-                Text("此模式会隐藏桌面伙伴")
+                Text("此模式会隐藏桌面伙伴；其它模式下落在全屏之上置顶显示")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

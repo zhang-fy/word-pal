@@ -71,7 +71,8 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
             break // 角标已通过 wordpalDueChanged 更新
         case .companionAndAuto:
             // 面板可见则跳过自动弹：避免 tick 重入 show() 重置进度/计时器相位竞态
-            if !SystemState.isSuppressed, !ReviewPanelController.shared.isVisible {
+            // 主屏全屏才抑制自动弹；副屏全屏不挡主屏桌面复习
+            if !SystemState.isSuppressed(on: NSScreen.main), !ReviewPanelController.shared.isVisible {
                 startReview(userInitiated: false)
             }
         }
