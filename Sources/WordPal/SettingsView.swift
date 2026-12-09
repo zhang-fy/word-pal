@@ -332,7 +332,7 @@ struct CombinedSettingsTab: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 480)
                     .onChange(of: llm.apiKey) { _, new in AppState.shared.settings.llmAPIKey = new }
-                Text("存于 Keychain，仅用于你主动提交的词或句")
+                Text("保存在本机；仅用于你主动提交的词或句")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
