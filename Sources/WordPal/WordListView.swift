@@ -23,6 +23,8 @@ final class WordListController {
                 backing: .buffered, defer: false
             )
             w.title = "词库"
+            // 与 CapturePanel/ReviewPanel 一致：controller 强持有窗口，关闭仅 orderOut，避免 close 额外 release 造成 over-release
+            w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView: WordListView(viewModel: viewModel))
             w.center()
             window = w
