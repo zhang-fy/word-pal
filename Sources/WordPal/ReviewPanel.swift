@@ -8,6 +8,10 @@ extension Notification.Name {
     static let wordpalSnooze = Notification.Name("wordpalSnooze")
     static let wordpalRequestReview = Notification.Name("wordpalRequestReview")
     static let wordpalDueChanged = Notification.Name("wordpalDueChanged")
+    /// userInfo["active"] = Bool：复习面板是否正在显示
+    static let wordpalReviewSession = Notification.Name("wordpalReviewSession")
+    /// 用户点了「不认识」
+    static let wordpalReviewFailed = Notification.Name("wordpalReviewFailed")
 }
 
 @MainActor
@@ -33,6 +37,9 @@ final class ReviewViewModel: ObservableObject {
         ) else { return }
         try? store.saveReview(wordId: word.id, card: outcome.card, entry: outcome.entry,
                               status: outcome.status, leechCount: outcome.card.lapses)
+        if rating == 1 {
+            NotificationCenter.default.post(name: .wordpalReviewFailed, object: nil)
+        }
         flipped = false
         if index + 1 >= items.count {
             NotificationCenter.default.post(name: .wordpalReviewFinished, object: items.count)
@@ -76,6 +83,7 @@ final class ReviewPanelController: NSObject, NSWindowDelegate {
             p.isReleasedWhenClosed = false
             // 沿用存词面板的携带修复：跨 Space 跟随，全屏辅助可见
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            WordPalTheme.applyLightAppearance(to: p)
             p.contentView = NSHostingView(rootView: ReviewView(viewModel: viewModel))
             p.delegate = self
             // 沿用存词面板先例：长原句/leech 提示触发内容增高 resize 时重算位置，保持屏幕中上方
@@ -95,6 +103,11 @@ final class ReviewPanelController: NSObject, NSWindowDelegate {
         } else {
             panel?.orderFrontRegardless()
         }
+        NotificationCenter.default.post(
+            name: .wordpalReviewSession,
+            object: nil,
+            userInfo: ["active": true]
+        )
         resetDismissTimer()
     }
 
@@ -119,7 +132,13 @@ final class ReviewPanelController: NSObject, NSWindowDelegate {
 
     func close() {
         dismissTimer?.invalidate()
+        SpeechService.shared.stop()
         panel?.orderOut(nil)
+        NotificationCenter.default.post(
+            name: .wordpalReviewSession,
+            object: nil,
+            userInfo: ["active": false]
+        )
     }
 
     /// 携带修复（T9 审查裁决）：点红点关窗统一走 close() 清理 dismissTimer，再发顺延，
@@ -136,7 +155,9 @@ final class KeyablePanel: NSPanel {
     override func keyDown(with event: NSEvent) {
         let vm = ReviewPanelController.shared.viewModel
         switch event.charactersIgnoringModifiers {
-        case " ": vm.flipped = true
+        case " ":
+            // 第一次空格翻面；翻面后再按空格 = 认识并进入下一词
+            if vm.flipped { vm.rate(3) } else { vm.flipped = true }
         case "1": if vm.flipped { vm.rate(1) }
         case "2": if vm.flipped { vm.rate(2) }
         case "3": if vm.flipped { vm.rate(3) }
@@ -152,42 +173,105 @@ struct ReviewView: View {
     @ObservedObject var viewModel: ReviewViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             if let (word, _) = viewModel.current {
                 HStack {
                     Text("第 \(viewModel.index + 1) / \(viewModel.items.count) 个")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(WordPalTheme.inkMuted)
                     Spacer()
                     Button("稍后（Esc）") {
                         NotificationCenter.default.post(name: .wordpalSnooze, object: nil)
                         ReviewPanelController.shared.close()
-                    }.buttonStyle(.plain).font(.caption)
-                }
-                ProgressView(value: Double(viewModel.index), total: Double(viewModel.items.count))
-                if viewModel.isLeech {
-                    Label("难词：试试结合原句语境或词根来记", systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.orange)
-                }
-                Text(word.term).font(.largeTitle).bold()
-                Text(word.phonetic).font(.callout).foregroundStyle(.secondary)
-                if viewModel.flipped {
-                    Text("\(word.pos) \(word.contextMeaning)").font(.title3)
-                    if !word.sentence.isEmpty {
-                        Text(word.sentence).font(.caption).foregroundStyle(.secondary)
                     }
-                    HStack {
+                    .buttonStyle(WordPalQuietButtonStyle())
+                }
+
+                ProgressView(value: Double(viewModel.index), total: Double(max(viewModel.items.count, 1)))
+                    .tint(WordPalTheme.forest)
+                    .scaleEffect(x: 1, y: 1.35, anchor: .center)
+
+                if viewModel.isLeech {
+                    Label("难词：试试结合原句语境或词根来记", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(WordPalTheme.amber)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(WordPalTheme.amberSoft)
+                        )
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(word.term)
+                            .font(.system(size: 34, weight: .bold, design: .serif))
+                            .foregroundStyle(WordPalTheme.ink)
+                        SpeakTermButton(term: word.term)
+                            .offset(y: -2)
+                    }
+                    Text(word.phonetic)
+                        .font(.callout)
+                        .foregroundStyle(WordPalTheme.inkMuted)
+
+                    if viewModel.flipped {
+                        Text("\(word.pos) \(word.contextMeaning)")
+                            .font(.title3.weight(.medium))
+                            .foregroundStyle(WordPalTheme.ink)
+                        if !word.sentence.isEmpty {
+                            Text(word.sentence)
+                                .font(.caption)
+                                .foregroundStyle(WordPalTheme.inkMuted)
+                                .padding(.top, 2)
+                        }
+                        if !word.relatedForms.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("相关形态")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(WordPalTheme.inkMuted)
+                                    .padding(.top, 6)
+                                ForEach(word.relatedForms, id: \.term) { form in
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text(form.term)
+                                            .font(.callout.weight(.medium))
+                                            .foregroundStyle(WordPalTheme.ink.opacity(0.85))
+                                        if !form.meaning.isEmpty {
+                                            Text("· \(form.meaning)")
+                                                .font(.caption)
+                                                .foregroundStyle(WordPalTheme.inkMuted)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Text("心里想意思，再翻面核对")
+                            .font(.caption)
+                            .foregroundStyle(WordPalTheme.inkMuted)
+                    }
+                }
+                .wordPalCard()
+
+                if viewModel.flipped {
+                    HStack(spacing: 8) {
                         Button("不认识（1）") { viewModel.rate(1) }
+                            .buttonStyle(WordPalWarnButtonStyle())
                         Button("模糊（2）") { viewModel.rate(2) }
-                        Button("认识（3）") { viewModel.rate(3) }.keyboardShortcut(.defaultAction)
+                            .buttonStyle(WordPalSecondaryButtonStyle())
+                        Button("认识（3 / 空格）") { viewModel.rate(3) }
+                            .keyboardShortcut(.defaultAction)
+                            .buttonStyle(WordPalPrimaryButtonStyle())
                     }
                 } else {
-                    Text("心里想意思，再翻面核对").font(.caption).foregroundStyle(.secondary)
                     Button("显示释义（空格）") { viewModel.flipped = true }
+                        .buttonStyle(WordPalPrimaryButtonStyle())
                         .frame(maxWidth: .infinity)
                 }
             }
         }
-        .padding(16)
+        .padding(18)
         .frame(width: 420)
+        .wordPalPanelChrome()
     }
 }

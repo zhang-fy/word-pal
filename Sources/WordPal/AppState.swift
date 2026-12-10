@@ -14,6 +14,8 @@ final class AppState: ObservableObject {
     @Published var words: [Word] = []
     @Published var pets: [PetPack] = []
     @Published var reminderPaused = false
+    /// 宠物目录签名（子目录名+修改时间）；未变则跳过昂贵的 validate/scan。
+    private var petsDirectorySignature: String?
 
     var scheduler: Scheduler { Scheduler(retention: settings.retention) }
     var llm: LLMClient { LLMClient(config: settings.llmConfig) }
@@ -38,12 +40,50 @@ final class AppState: ObservableObject {
             NSApp.terminate(nil)
             fatalError("单词本数据库打开失败：\(error)") // terminate 不返回；此处仅为满足初始化完备性
         }
+        PetBundleSeeder.seedMissingPacks(into: petLibrary.directory)
         refresh()
+        ensureDefaultPetSelection()
     }
 
-    func refresh() {
+    /// 刷新词库与到期数；宠物目录仅在有变化或 `forcePets` 时重扫。
+    func refresh(forcePets: Bool = false) {
+        refreshLibrary()
+        refreshPets(force: forcePets)
+    }
+
+    func refreshLibrary() {
         dueCount = (try? store.dueWords(now: Date(), limit: 999).count) ?? 0
         words = (try? store.allWords()) ?? []
-        pets = petLibrary.scan()
+    }
+
+    func refreshPets(force: Bool = false) {
+        let signature = currentPetsDirectorySignature()
+        if !force, signature == petsDirectorySignature, !pets.isEmpty { return }
+        petsDirectorySignature = signature
+        pets = petLibrary.scan().sorted { $0.id < $1.id }
+    }
+
+    /// 未选过或所选包已失效时，自动选用按 id 排序的第一个。
+    func ensureDefaultPetSelection() {
+        let current = settings.selectedPetId
+        if let current, pets.contains(where: { $0.id == current }) { return }
+        settings.selectedPetId = pets.first?.id
+    }
+
+    private func currentPetsDirectorySignature() -> String {
+        let fm = FileManager.default
+        let urls = (try? fm.contentsOfDirectory(
+            at: petLibrary.directory,
+            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        return urls.compactMap { url -> String? in
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+            guard values?.isDirectory == true else { return nil }
+            let t = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+            return "\(url.lastPathComponent):\(Int(t))"
+        }
+        .sorted()
+        .joined(separator: "|")
     }
 }

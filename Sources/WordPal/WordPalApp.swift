@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HotKeyManager.shared.start()
         CompanionPanelController.shared.start()
         ReminderScheduler.shared.start()
+        WellnessScheduler.shared.start()
         // 自动化验收 / 调试：open …/WordPal.app --args --show-settings
         if CommandLine.arguments.contains("--show-settings") {
             DispatchQueue.main.async { SettingsController.shared.show() }

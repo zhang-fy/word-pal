@@ -24,12 +24,14 @@ public struct LLMClient: Sendable {
 
     private static let sentenceSystemPrompt = """
     你是英语学习助手。从用户给的英文句子中挑出偏难的词（CEFR B2 以上或低频词），最多 6 个，按句中顺序。只输出 JSON，不要输出任何其他文字：
-    {"words":[{"term":"原形单词","phonetic":"音标","pos":"词性缩写如 n./v./adj.","contextMeaning":"该词在这句中的中文释义","generalMeaning":"通用中文释义"}]}
+    {"words":[{"term":"原形单词","phonetic":"音标","pos":"词性缩写如 n./v./adj.","contextMeaning":"该词在这句中的中文释义","generalMeaning":"通用中文释义","relatedForms":[{"term":"同词根变体","meaning":"中文短释义"}]}]}
+    每个词的 relatedForms 最多 2 条，只给常见屈折/派生（如 approval→approved），不要近义词或短语；没有合适的就 []。
     """
 
     private static let wordSystemPrompt = """
     你是英语学习助手。给出用户所查英文单词的音标、词性、中文释义。只输出 JSON，不要输出任何其他文字：
-    {"words":[{"term":"原形单词","phonetic":"音标","pos":"词性缩写","contextMeaning":"中文释义","generalMeaning":"通用中文释义"}]}
+    {"words":[{"term":"原形单词","phonetic":"音标","pos":"词性缩写","contextMeaning":"中文释义","generalMeaning":"通用中文释义","relatedForms":[{"term":"同词根变体","meaning":"中文短释义"}]}]}
+    relatedForms 最多 2 条，只给常见屈折/派生，不要近义词或短语；没有合适的就 []。
     """
 
     public func extract(fromSentence sentence: String) async throws -> [CaptureCandidate] {
@@ -88,6 +90,11 @@ public struct LLMClient: Sendable {
         }
         let json = String(text[start...end])
         struct Envelope: Decodable { let words: [CaptureCandidate] }
-        return try JSONDecoder().decode(Envelope.self, from: Data(json.utf8)).words
+        let words = try JSONDecoder().decode(Envelope.self, from: Data(json.utf8)).words
+        return words.map { c in
+            var copy = c
+            copy.relatedForms = RelatedForms.sanitize(c.relatedForms, primaryTerm: c.term)
+            return copy
+        }
     }
 }

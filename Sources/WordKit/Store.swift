@@ -21,9 +21,18 @@ public final class Store: @unchecked Sendable {
                     status TEXT NOT NULL DEFAULT 'learning',
                     leechCount INTEGER NOT NULL DEFAULT 0,
                     createdAt REAL NOT NULL,
-                    needsDefinition INTEGER NOT NULL DEFAULT 0
+                    needsDefinition INTEGER NOT NULL DEFAULT 0,
+                    relatedForms TEXT NOT NULL DEFAULT '[]'
                 )
                 """)
+            // 旧库升级：补 relatedForms 列
+            let hasRelated = try Bool.fetchOne(
+                db,
+                sql: "SELECT COUNT(*) > 0 FROM pragma_table_info('word') WHERE name = 'relatedForms'"
+            ) ?? false
+            if !hasRelated {
+                try db.execute(sql: "ALTER TABLE word ADD COLUMN relatedForms TEXT NOT NULL DEFAULT '[]'")
+            }
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS card (
                     wordId INTEGER PRIMARY KEY REFERENCES word(id) ON DELETE CASCADE,
@@ -57,6 +66,7 @@ public final class Store: @unchecked Sendable {
         let leechCount: Int = row["leechCount"]
         let createdAt: Double = row["createdAt"]
         let needsDefinition: Int64 = row["needsDefinition"]
+        let relatedRaw: String = (row["relatedForms"] as String?) ?? "[]"
         return Word(
             id: id, term: term, phonetic: phonetic, pos: pos,
             contextMeaning: contextMeaning, generalMeaning: generalMeaning,
@@ -64,7 +74,11 @@ public final class Store: @unchecked Sendable {
             status: WordStatus(rawValue: statusRaw) ?? .learning,
             leechCount: leechCount,
             createdAt: Date(timeIntervalSince1970: createdAt),
-            needsDefinition: needsDefinition != 0
+            needsDefinition: needsDefinition != 0,
+            relatedForms: RelatedForms.sanitize(
+                RelatedForms.decodeJSON(relatedRaw),
+                primaryTerm: term
+            )
         )
     }
 
@@ -75,13 +89,17 @@ public final class Store: @unchecked Sendable {
     public func insertWord(_ word: Word, card: Card) throws -> Int64 {
         let json = String(data: try JSONEncoder().encode(card), encoding: .utf8)!
         return try dbQueue.write { db in
+            let relatedJSON = RelatedForms.encodeJSON(
+                RelatedForms.sanitize(word.relatedForms, primaryTerm: word.term)
+            )
             try db.execute(sql: """
-                INSERT INTO word (term, phonetic, pos, contextMeaning, generalMeaning, sentence, source, status, leechCount, createdAt, needsDefinition)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO word (term, phonetic, pos, contextMeaning, generalMeaning, sentence, source, status, leechCount, createdAt, needsDefinition, relatedForms)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [
                     word.term, word.phonetic, word.pos, word.contextMeaning, word.generalMeaning,
                     word.sentence, word.source, word.status.rawValue, word.leechCount,
                     word.createdAt.timeIntervalSince1970, word.needsDefinition ? 1 : 0,
+                    relatedJSON,
                 ])
             let id = db.lastInsertedRowID
             try db.execute(sql: "INSERT INTO card (wordId, json, dueAt) VALUES (?, ?, ?)",
@@ -180,11 +198,19 @@ public final class Store: @unchecked Sendable {
         }
     }
 
-    public func updateDefinition(wordId: Int64, phonetic: String, pos: String, contextMeaning: String, generalMeaning: String) throws {
+    public func updateDefinition(
+        wordId: Int64, phonetic: String, pos: String,
+        contextMeaning: String, generalMeaning: String,
+        relatedForms: [RelatedForm] = []
+    ) throws {
         try dbQueue.write { db in
+            let term = try String.fetchOne(db, sql: "SELECT term FROM word WHERE id = ?", arguments: [wordId]) ?? ""
+            let relatedJSON = RelatedForms.encodeJSON(
+                RelatedForms.sanitize(relatedForms, primaryTerm: term)
+            )
             try db.execute(sql: """
-                UPDATE word SET phonetic = ?, pos = ?, contextMeaning = ?, generalMeaning = ?, needsDefinition = 0 WHERE id = ?
-                """, arguments: [phonetic, pos, contextMeaning, generalMeaning, wordId])
+                UPDATE word SET phonetic = ?, pos = ?, contextMeaning = ?, generalMeaning = ?, needsDefinition = 0, relatedForms = ? WHERE id = ?
+                """, arguments: [phonetic, pos, contextMeaning, generalMeaning, relatedJSON, wordId])
         }
     }
 

@@ -14,6 +14,14 @@ enum CompanionLayout {
 final class CompanionModel: ObservableObject {
     @Published var dueCount = 0
     @Published var happy = false
+    /// 「不认识」短时共情
+    @Published var sad = false
+    /// 复习面板打开中
+    @Published var reviewing = false
+    /// 待机短时活力动作（running / waiting / waving）；nil 表示未在 ambient
+    @Published var ambient: PetState?
+    /// 健康提醒短时动作（喝水 waving / 站立 running）
+    @Published var wellness: PetState?
     @Published var hovering = false
     /// 拖动水平方向：nil 表示未在拖
     @Published var dragDirection: DragDirection?
@@ -37,8 +45,21 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var frameCache: [String: [CGImage]] = [:]
     private var happyTask: Task<Void, Never>?
+    private var sadTask: Task<Void, Never>?
+    private var ambientLoopTask: Task<Void, Never>?
+    private var ambientPlayTask: Task<Void, Never>?
+    private var wellnessTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var lastAnimKey: String?
+
+    private static let ambientPool: [PetState] = [.running, .waiting, .waving]
+    private static let ambientDuration: Duration = .seconds(2)
+    private static let failedDuration: Duration = .milliseconds(1500)
+    private static let wellnessDuration: Duration = .seconds(2.5)
+
+    enum WellnessCue {
+        case water, stand
+    }
 
     func start() {
         let p = NSPanel(
@@ -68,8 +89,10 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         let s = AppState.shared.settings
         p.setFrameOrigin(clampedOrigin(NSPoint(x: s.companionX, y: s.companionY), size: p.frame.size))
         panel = p
+        model.dueCount = AppState.shared.dueCount
         refreshFrames()
         updateVisibility()
+        startAmbientLoop()
 
         NotificationCenter.default.addObserver(forName: .wordpalDueChanged, object: nil, queue: .main) { [weak self] note in
             let count = (note.userInfo?["count"] as? Int) ?? 0
@@ -81,6 +104,13 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         }
         NotificationCenter.default.addObserver(forName: .wordpalReviewFinished, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.playHappy() }
+        }
+        NotificationCenter.default.addObserver(forName: .wordpalReviewFailed, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.playFailed() }
+        }
+        NotificationCenter.default.addObserver(forName: .wordpalReviewSession, object: nil, queue: .main) { [weak self] note in
+            let active = (note.userInfo?["active"] as? Bool) ?? false
+            Task { @MainActor in self?.setReviewing(active) }
         }
     }
 
@@ -96,14 +126,17 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         return pets.first { $0.id == id } ?? pets.first
     }
 
-    /// 优先级：开心 > 拖动跑 > 悬停互动 > 到期招手 > 待机
+    /// 优先级：开心 > 共情 > 拖动跑 > 复习中 > 健康提醒 > ambient > 悬停 > 到期招手 / 待机
     private var currentState: PetState {
         if model.happy { return .jumping }
+        if model.sad { return .failed }
         if let dir = model.dragDirection {
             return dir == .left ? .runningLeft : .runningRight
         }
+        if model.reviewing { return .review }
+        if let wellness = model.wellness { return wellness }
+        if let ambient = model.ambient { return ambient }
         if model.hovering {
-            // 悬停：有到期继续招手，否则用 waiting 互动行（空行会回退 idle）
             return model.dueCount > 0 ? .waving : .waiting
         }
         return model.dueCount > 0 ? .waving : .idle
@@ -128,19 +161,25 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
             frameCache[key] = frames
             model.frames = frames
         }
-        model.fps = (state == .idle || state == .waiting) ? 6 : 8
+        model.fps = (state == .idle || state == .waiting || state == .review) ? 6 : 8
     }
 
     func setHovering(_ on: Bool) {
         guard model.hovering != on else { return }
         model.hovering = on
-        if model.dragDirection == nil, !model.happy {
+        if on {
+            clearAmbient()
+            clearWellness()
+        }
+        if model.dragDirection == nil, !model.happy, !model.sad {
             refreshFrames()
         }
     }
 
     func dragMoved(deltaX: CGFloat, deltaY: CGFloat) {
         guard let p = panel else { return }
+        clearAmbient()
+        clearWellness()
         // NSEvent.deltaY：正值=鼠标上移；实测跟随窗口时需取反才与光标同向
         let next = clampedOrigin(
             NSPoint(x: p.frame.origin.x + deltaX, y: p.frame.origin.y - deltaY),
@@ -163,7 +202,21 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         refreshFrames()
     }
 
+    private func setReviewing(_ active: Bool) {
+        guard model.reviewing != active else { return }
+        model.reviewing = active
+        if active {
+            clearAmbient()
+            clearWellness()
+        }
+        refreshFrames()
+    }
+
     private func playHappy() {
+        clearAmbient()
+        clearWellness()
+        model.sad = false
+        sadTask?.cancel()
         model.happy = true
         refreshFrames()
         happyTask?.cancel()
@@ -175,6 +228,96 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
             self?.refreshFrames()
             self?.updateVisibility()
         }
+    }
+
+    private func playFailed() {
+        // 开心动画优先：本轮刚结束时的 jumping 不被 failed 打断
+        guard !model.happy else { return }
+        clearAmbient()
+        clearWellness()
+        model.sad = true
+        refreshFrames()
+        sadTask?.cancel()
+        sadTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.failedDuration)
+            guard !Task.isCancelled else { return }
+            self?.model.sad = false
+            self?.refreshFrames()
+        }
+    }
+
+    /// 健康提醒配套动作：喝水招手，站立原地跑（缺行回退 idle）。
+    func playWellnessCue(_ cue: WellnessCue) {
+        guard !model.happy, !model.sad, model.dragDirection == nil, !model.reviewing else { return }
+        clearAmbient()
+        let pose: PetState = (cue == .water) ? .waving : .running
+        model.wellness = pose
+        refreshFrames()
+        wellnessTask?.cancel()
+        wellnessTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.wellnessDuration)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self else { return }
+                self.model.wellness = nil
+                self.refreshFrames()
+            }
+        }
+    }
+
+    private var canPlayAmbient: Bool {
+        !model.happy
+            && !model.sad
+            && model.dragDirection == nil
+            && !model.reviewing
+            && model.wellness == nil
+            && !model.hovering
+            && model.dueCount == 0
+            && model.hasPet
+    }
+
+    private func startAmbientLoop() {
+        ambientLoopTask?.cancel()
+        ambientLoopTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let wait = Double.random(in: 25...45)
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                await MainActor.run { self?.playAmbientIfAllowed() }
+            }
+        }
+    }
+
+    private func playAmbientIfAllowed() {
+        guard canPlayAmbient else { return }
+        let pick = Self.ambientPool.randomElement() ?? .waiting
+        model.ambient = pick
+        refreshFrames()
+        ambientPlayTask?.cancel()
+        ambientPlayTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.ambientDuration)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self else { return }
+                self.model.ambient = nil
+                self.refreshFrames()
+            }
+        }
+    }
+
+    private func clearAmbient() {
+        ambientPlayTask?.cancel()
+        guard model.ambient != nil else { return }
+        model.ambient = nil
+        // 调用方若接着 refreshFrames 也无妨；此处保证仅清 ambient 时画面立刻回到 idle/waving
+        refreshFrames()
+    }
+
+    private func clearWellness() {
+        wellnessTask?.cancel()
+        guard model.wellness != nil else { return }
+        model.wellness = nil
+        refreshFrames()
     }
 
     func updateVisibility() {
@@ -220,6 +363,9 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         "没有到期词，但有我陪你发呆",
     ]
 
+    /// 气泡是否仍在展示（健康提醒冷却用）。
+    var isShowingToast: Bool { model.toast != nil }
+
     func showEmptyQueueToast() {
         showToast(Self.emptyQueueLines.randomElement()!)
     }
@@ -228,6 +374,7 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         toastTask?.cancel()
         model.toastPopped = false
         model.toast = text
+        WellnessScheduler.shared.noteExternalToast()
         toastTask = Task { [weak self] in
             // 下一拍再弹开，触发 spring
             try? await Task.sleep(for: .milliseconds(30))

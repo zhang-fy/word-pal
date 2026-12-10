@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import WordKit
 
@@ -68,6 +69,53 @@ struct AppSettings {
     var companionY: Double {
         get { d.object(forKey: "companionY") == nil ? 300 : d.double(forKey: "companionY") }
         set { d.set(newValue, forKey: "companionY") }
+    }
+
+    /// 空字符串表示自动选择：优先 Karen (en-AU)，否则回退 en-US / 任一英文。
+    var speechVoiceIdentifier: String {
+        get { d.string(forKey: "speechVoiceIdentifier") ?? "" }
+        set { d.set(newValue, forKey: "speechVoiceIdentifier") }
+    }
+
+    /// `AVSpeechUtterance.rate`；未设置时用系统默认语速。
+    var speechRate: Float {
+        get {
+            guard d.object(forKey: "speechRate") != nil else {
+                return AVSpeechUtteranceDefaultSpeechRate
+            }
+            return d.float(forKey: "speechRate")
+        }
+        set { d.set(newValue, forKey: "speechRate") }
+    }
+
+    /// 喝水提醒：默认开。
+    var waterReminderEnabled: Bool {
+        get { d.object(forKey: "waterReminderEnabled") == nil ? true : d.bool(forKey: "waterReminderEnabled") }
+        set { d.set(newValue, forKey: "waterReminderEnabled") }
+    }
+
+    /// 喝水间隔（分钟），默认 30。
+    var waterReminderMinutes: Int {
+        get {
+            let v = d.object(forKey: "waterReminderMinutes") == nil ? 30 : d.integer(forKey: "waterReminderMinutes")
+            return min(120, max(15, v))
+        }
+        set { d.set(min(120, max(15, newValue)), forKey: "waterReminderMinutes") }
+    }
+
+    /// 站立提醒：默认开。
+    var standReminderEnabled: Bool {
+        get { d.object(forKey: "standReminderEnabled") == nil ? true : d.bool(forKey: "standReminderEnabled") }
+        set { d.set(newValue, forKey: "standReminderEnabled") }
+    }
+
+    /// 站立间隔（分钟），默认 60。
+    var standReminderMinutes: Int {
+        get {
+            let v = d.object(forKey: "standReminderMinutes") == nil ? 60 : d.integer(forKey: "standReminderMinutes")
+            return min(180, max(30, v))
+        }
+        set { d.set(min(180, max(30, newValue)), forKey: "standReminderMinutes") }
     }
 
     /// API Key 只存 UserDefaults。

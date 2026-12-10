@@ -109,7 +109,8 @@ final class CaptureViewModel: ObservableObject {
             let word = Word(
                 term: c.term, phonetic: c.phonetic, pos: c.pos,
                 contextMeaning: c.contextMeaning, generalMeaning: c.generalMeaning,
-                sentence: sentence, needsDefinition: offlineMode
+                sentence: sentence, needsDefinition: offlineMode,
+                relatedForms: RelatedForms.sanitize(c.relatedForms, primaryTerm: c.term)
             )
             _ = try? store.insertWord(word, card: card)
         }

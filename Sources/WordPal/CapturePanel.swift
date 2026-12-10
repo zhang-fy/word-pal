@@ -24,6 +24,7 @@ final class CapturePanelController {
             // 真机验收发现：默认 collectionBehavior 下面板会被留在原 Space，
             // 切到其他应用/空间后"消失"且热键再呼出也不可见；跨 Space 跟随修复
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            WordPalTheme.applyLightAppearance(to: p)
             p.contentView = NSHostingView(rootView: CaptureView(viewModel: viewModel))
             // 携带修复 5：candidates 态内容增高触发 resize 时重算位置，保持屏幕中上方
             NotificationCenter.default.addObserver(
@@ -46,6 +47,7 @@ final class CapturePanelController {
     }
 
     func close() {
+        SpeechService.shared.stop()
         panel?.orderOut(nil)
     }
 
@@ -77,9 +79,12 @@ struct CaptureView: View {
     @ObservedObject var viewModel: CaptureViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            WordPalSectionHeader(title: "存入生词")
+
             TextField("输入单词，或粘贴整句英文…", text: $viewModel.input)
                 .textFieldStyle(.roundedBorder)
+                .font(.system(size: 15))
                 // 携带修复 2：回车按 phase 分派，candidates 态兑现"存入选中（⏎）"承诺
                 .onSubmit {
                     switch viewModel.phase {
@@ -91,20 +96,36 @@ struct CaptureView: View {
                         viewModel.submit()
                     }
                 }
+
             switch viewModel.phase {
             case .idle:
                 Text("回车查询 · Esc 取消")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption)
+                    .foregroundStyle(WordPalTheme.inkMuted)
             case .loading:
-                HStack { ProgressView().controlSize(.small); Text("LLM 解析中…").font(.caption) }
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("LLM 解析中…")
+                        .font(.caption)
+                        .foregroundStyle(WordPalTheme.inkMuted)
+                }
             case .error(let message):
-                Text(message).font(.caption).foregroundStyle(.red)
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(WordPalTheme.danger)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(WordPalTheme.amberSoft)
+                    )
             case .candidates:
                 CandidateListView(viewModel: viewModel)
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(width: 520)
+        .wordPalPanelChrome()
         .onExitCommand { CapturePanelController.shared.close() }
     }
 }
@@ -113,32 +134,68 @@ struct CandidateListView: View {
     @ObservedObject var viewModel: CaptureViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(viewModel.candidates) { c in
-                Toggle(isOn: Binding(
-                    get: { viewModel.selected.contains(c.term) },
-                    set: { on in
-                        if on { viewModel.selected.insert(c.term) } else { viewModel.selected.remove(c.term) }
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(c.term).bold()
-                            Text(c.phonetic).font(.caption).foregroundStyle(.secondary)
-                            if viewModel.duplicates.contains(c.term) {
-                                Text("已在生词本").font(.caption).foregroundStyle(.orange)
-                            }
+                let selected = viewModel.selected.contains(c.term)
+                HStack(alignment: .top, spacing: 8) {
+                    Toggle(isOn: Binding(
+                        get: { selected },
+                        set: { on in
+                            if on { viewModel.selected.insert(c.term) } else { viewModel.selected.remove(c.term) }
                         }
-                        Text("\(c.pos) \(c.contextMeaning)").font(.callout)
+                    )) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(c.term)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(WordPalTheme.ink)
+                                Text(c.phonetic)
+                                    .font(.caption)
+                                    .foregroundStyle(WordPalTheme.inkMuted)
+                                if viewModel.duplicates.contains(c.term) {
+                                    Text("已在生词本")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(WordPalTheme.amber)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(
+                                            Capsule().fill(WordPalTheme.amberSoft)
+                                        )
+                                }
+                            }
+                            Text("\(c.pos) \(c.contextMeaning)")
+                                .font(.callout)
+                                .foregroundStyle(WordPalTheme.ink.opacity(0.85))
+                        }
                     }
+                    .toggleStyle(.checkbox)
+
+                    SpeakTermButton(term: c.term)
+                        .padding(.top, 2)
                 }
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(selected ? WordPalTheme.forestSoft : WordPalTheme.paperRaised)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(
+                                    selected ? WordPalTheme.forest.opacity(0.45) : WordPalTheme.paperLine.opacity(0.7),
+                                    lineWidth: 1
+                                )
+                        )
+                )
             }
-            HStack {
+
+            HStack(spacing: 10) {
                 Button("存入选中（⏎）") { viewModel.confirm() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(viewModel.selected.isEmpty)
+                    .buttonStyle(WordPalPrimaryButtonStyle(enabled: !viewModel.selected.isEmpty))
                 Button("取消") { CapturePanelController.shared.close() }
+                    .buttonStyle(WordPalSecondaryButtonStyle())
             }
+            .padding(.top, 4)
         }
     }
 }

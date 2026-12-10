@@ -45,7 +45,8 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
                     if let c = try? await AppState.shared.llm.define(term: word.term) {
                         try? AppState.shared.store.updateDefinition(
                             wordId: word.id, phonetic: c.phonetic, pos: c.pos,
-                            contextMeaning: c.contextMeaning, generalMeaning: c.generalMeaning
+                            contextMeaning: c.contextMeaning, generalMeaning: c.generalMeaning,
+                            relatedForms: RelatedForms.sanitize(c.relatedForms, primaryTerm: word.term)
                         )
                         AppState.shared.refresh()
                     }

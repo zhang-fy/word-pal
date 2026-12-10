@@ -1,3 +1,8 @@
 .build/
 .superpowers/
 build/
+.tmp/
+.DS_Store
+**/.DS_Store
+*.swp
+*~

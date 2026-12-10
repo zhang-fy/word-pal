@@ -61,6 +61,13 @@ final class MockURLProtocol: URLProtocol {
         mockResponse(content: #"{"words":[{"term":"concise","phonetic":"/kənˈsaɪs/","pos":"adj.","contextMeaning":"简洁的","generalMeaning":"简洁的"}]}"#)
         let c = try await client.define(term: "concise")
         #expect(c.term == "concise")
+        #expect(c.relatedForms.isEmpty)
+    }
+
+    @Test func testParseSanitizesRelatedForms() throws {
+        let content = #"{"words":[{"term":"approval","phonetic":"","pos":"n.","contextMeaning":"批准","generalMeaning":"批准","relatedForms":[{"term":"approval","meaning":"自身"},{"term":"approved","meaning":"经审批的"},{"term":"approve","meaning":"批准"},{"term":"approving","meaning":"多出"}]}]}"#
+        let words = try LLMClient.parseCandidates(content)
+        #expect(words[0].relatedForms.map(\.term) == ["approved", "approve"])
     }
 
     @Test func testHTTPErrorThrows() async {

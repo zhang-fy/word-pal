@@ -21,17 +21,19 @@ final class SettingsController {
             )
             w.title = "设置"
             w.isReleasedWhenClosed = false
+            WordPalTheme.applyLightAppearance(to: w)
             w.contentView = NSHostingView(rootView: SettingsView(general: general, llm: llm, pet: pet))
             w.center()
             window = w
         }
+        // 先出窗，避免宠物全量 decode 挡住首帧
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         general.reload()
         llm.reload()
         pet.reload()
         CompanionPanelController.shared.ensureOnScreen()
         CompanionPanelController.shared.updateVisibility()
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
     }
 }
 
@@ -48,6 +50,7 @@ struct SettingsView: View {
                 .tabItem { Label("宠物", systemImage: "pawprint") }
         }
         .frame(width: 560, height: 520)
+        .wordPalPanelChrome()
     }
 }
 
@@ -62,6 +65,13 @@ final class GeneralSettingsViewModel: ObservableObject {
     @Published var prefill: Bool
     @Published var hotkey: Int
     @Published var launchAtLogin: Bool
+    @Published var speechVoiceId: String
+    @Published var speechRate: Double
+    @Published var englishVoices: [SpeechService.VoiceOption] = []
+    @Published var waterReminderEnabled: Bool
+    @Published var waterMinutesText: String
+    @Published var standReminderEnabled: Bool
+    @Published var standMinutesText: String
     @Published var isRecordingHotkey = false
     @Published var hotkeyHint = ""
     private var keyMonitor: Any?
@@ -75,6 +85,14 @@ final class GeneralSettingsViewModel: ObservableObject {
         prefill = s.clipboardPrefill
         hotkey = s.hotkeyPreset
         launchAtLogin = SMAppService.mainApp.status == .enabled
+        speechRate = Double(s.speechRate)
+        // 音色列表偏慢，延后到首次 reload / 打开设置再填，避免拖慢控制器初始化
+        speechVoiceId = s.speechVoiceIdentifier
+        englishVoices = []
+        waterReminderEnabled = s.waterReminderEnabled
+        waterMinutesText = String(s.waterReminderMinutes)
+        standReminderEnabled = s.standReminderEnabled
+        standMinutesText = String(s.standReminderMinutes)
     }
 
     func reload() {
@@ -88,6 +106,41 @@ final class GeneralSettingsViewModel: ObservableObject {
         hotkey = s.hotkeyPreset
         launchAtLogin = SMAppService.mainApp.status == .enabled
         hotkeyHint = ""
+        speechRate = Double(s.speechRate)
+        waterReminderEnabled = s.waterReminderEnabled
+        waterMinutesText = String(s.waterReminderMinutes)
+        standReminderEnabled = s.standReminderEnabled
+        standMinutesText = String(s.standReminderMinutes)
+        if englishVoices.isEmpty {
+            englishVoices = SpeechService.shared.availableEnglishVoices()
+        }
+        speechVoiceId = Self.normalizedVoiceId(s.speechVoiceIdentifier, voices: englishVoices)
+        // 已卸载的音色写回自动选择，避免设置页显示幽灵项
+        if speechVoiceId != s.speechVoiceIdentifier {
+            AppState.shared.settings.speechVoiceIdentifier = speechVoiceId
+        }
+    }
+
+    func commitWaterMinutes() {
+        let n = Int(waterMinutesText.filter(\.isNumber)) ?? AppState.shared.settings.waterReminderMinutes
+        let clamped = min(120, max(15, n))
+        waterMinutesText = String(clamped)
+        AppState.shared.settings.waterReminderMinutes = clamped
+        WellnessScheduler.shared.reschedule()
+    }
+
+    func commitStandMinutes() {
+        let n = Int(standMinutesText.filter(\.isNumber)) ?? AppState.shared.settings.standReminderMinutes
+        let clamped = min(180, max(30, n))
+        standMinutesText = String(clamped)
+        AppState.shared.settings.standReminderMinutes = clamped
+        WellnessScheduler.shared.reschedule()
+    }
+
+    /// 空 = 自动；若 identifier 不在本机列表则清空。
+    private static func normalizedVoiceId(_ stored: String, voices: [SpeechService.VoiceOption]) -> String {
+        if stored.isEmpty { return "" }
+        return voices.contains(where: { $0.id == stored }) ? stored : ""
     }
 
     var customHotkeyTitle: String {
@@ -195,19 +248,19 @@ struct CombinedSettingsTab: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
                 generalSection
-                Divider()
                 llmSection
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .background(WordPalTheme.paper)
     }
 
     private var generalSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("通用").font(.headline)
+            WordPalSectionHeader(title: "通用")
 
             LabeledContent("提醒") {
                 Picker("", selection: $general.mode) {
@@ -224,7 +277,7 @@ struct CombinedSettingsTab: View {
             if general.mode == .menuBarOnly {
                 Text("此模式会隐藏桌面伙伴；其它模式下落在全屏之上置顶显示")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(WordPalTheme.inkMuted)
             }
 
             LabeledContent("快捷键") {
@@ -245,14 +298,14 @@ struct CombinedSettingsTab: View {
                 HStack {
                     Text(general.isRecordingHotkey ? "按下组合键…" : general.hotkeyHint)
                         .font(.caption)
-                        .foregroundStyle(general.isRecordingHotkey ? Color.accentColor : .secondary)
+                        .foregroundStyle(general.isRecordingHotkey ? WordPalTheme.forest : WordPalTheme.inkMuted)
                     if general.isRecordingHotkey {
                         Button("取消") {
                             general.stopRecordingHotkey()
                             general.hotkey = AppState.shared.settings.hotkeyPreset
                             general.hotkeyHint = ""
                         }
-                        .font(.caption)
+                        .buttonStyle(WordPalQuietButtonStyle())
                     }
                 }
             }
@@ -289,62 +342,219 @@ struct CombinedSettingsTab: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("保持率 \(Int(general.retention * 100))%")
+                    .foregroundStyle(WordPalTheme.ink)
+                Text("越高复习越勤、记得更牢；越低复习越少、省时间但更容易忘。一般用 90% 即可。")
+                    .font(.caption)
+                    .foregroundStyle(WordPalTheme.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
                 Slider(value: $general.retention, in: 0.7...0.97, step: 0.01)
+                    .tint(WordPalTheme.forest)
                     .onChange(of: general.retention) { _, new in AppState.shared.settings.retention = new }
             }
 
             Toggle("唤起时预填剪贴板英文", isOn: $general.prefill)
+                .toggleStyle(.switch)
+                .tint(WordPalTheme.forest)
                 .onChange(of: general.prefill) { _, new in AppState.shared.settings.clipboardPrefill = new }
             Toggle("开机启动", isOn: $general.launchAtLogin)
+                .toggleStyle(.switch)
+                .tint(WordPalTheme.forest)
                 .onChange(of: general.launchAtLogin) { _, new in general.setLaunchAtLogin(new) }
+
+            Divider().overlay(WordPalTheme.paperLine.opacity(0.8))
+
+            Text("健康提醒")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(WordPalTheme.ink)
+
+            HStack(alignment: .top, spacing: 12) {
+                wellnessColumn(
+                    title: "喝水",
+                    enabled: $general.waterReminderEnabled,
+                    minutesText: $general.waterMinutesText,
+                    onToggle: { on in
+                        AppState.shared.settings.waterReminderEnabled = on
+                        WellnessScheduler.shared.reschedule()
+                    },
+                    onSubmitMinutes: { general.commitWaterMinutes() },
+                    minuteRange: 15...120,
+                    onValidMinutes: { n in
+                        AppState.shared.settings.waterReminderMinutes = n
+                        WellnessScheduler.shared.reschedule()
+                    }
+                )
+                wellnessColumn(
+                    title: "站立",
+                    enabled: $general.standReminderEnabled,
+                    minutesText: $general.standMinutesText,
+                    onToggle: { on in
+                        AppState.shared.settings.standReminderEnabled = on
+                        WellnessScheduler.shared.reschedule()
+                    },
+                    onSubmitMinutes: { general.commitStandMinutes() },
+                    minuteRange: 30...180,
+                    onValidMinutes: { n in
+                        AppState.shared.settings.standReminderMinutes = n
+                        WellnessScheduler.shared.reschedule()
+                    }
+                )
+            }
+            Text("伙伴气泡提醒；暂停提醒或隐藏伙伴时不弹。")
+                .font(.caption)
+                .foregroundStyle(WordPalTheme.inkMuted)
+
+            Divider().overlay(WordPalTheme.paperLine.opacity(0.8))
+
+            LabeledContent("朗读音色") {
+                Picker("", selection: $general.speechVoiceId) {
+                    Text("自动（优先 Karen en-AU）").tag("")
+                    ForEach(general.englishVoices) { voice in
+                        Text(voice.label).tag(voice.id)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 260, alignment: .trailing)
+            }
+            .onChange(of: general.speechVoiceId) { _, new in
+                AppState.shared.settings.speechVoiceIdentifier = new
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("朗读语速")
+                    .foregroundStyle(WordPalTheme.ink)
+                Slider(value: $general.speechRate, in: 0.40...0.60, step: 0.01)
+                    .tint(WordPalTheme.forest)
+                    .onChange(of: general.speechRate) { _, new in
+                        AppState.shared.settings.speechRate = Float(new)
+                    }
+            }
+
+            HStack(spacing: 10) {
+                Button("试听") { SpeechService.shared.preview() }
+                    .buttonStyle(WordPalSecondaryButtonStyle())
+                    .disabled(general.englishVoices.isEmpty)
+                if general.englishVoices.isEmpty {
+                    Text("未找到英文音色，请到系统设置 → 辅助功能 → 朗读内容 下载")
+                        .font(.caption)
+                        .foregroundStyle(WordPalTheme.amber)
+                } else {
+                    Text("更高质量音色可在「系统设置 → 辅助功能 → 朗读内容」下载")
+                        .font(.caption)
+                        .foregroundStyle(WordPalTheme.inkMuted)
+                }
+            }
         }
+        .wordPalCard()
+    }
+
+    private func wellnessColumn(
+        title: String,
+        enabled: Binding<Bool>,
+        minutesText: Binding<String>,
+        onToggle: @escaping (Bool) -> Void,
+        onSubmitMinutes: @escaping () -> Void,
+        minuteRange: ClosedRange<Int>,
+        onValidMinutes: @escaping (Int) -> Void
+    ) -> some View {
+        let enabledBinding = Binding<Bool>(
+            get: { enabled.wrappedValue },
+            set: { enabled.wrappedValue = $0; onToggle($0) }
+        )
+        let minutesBinding = Binding<String>(
+            get: { minutesText.wrappedValue },
+            set: { new in
+                let next = new.count > 3 ? String(new.prefix(3)) : new
+                minutesText.wrappedValue = next
+                if let n = Int(next), minuteRange.contains(n) {
+                    onValidMinutes(n)
+                }
+            }
+        )
+        return VStack(alignment: .leading, spacing: 8) {
+            Toggle(title, isOn: enabledBinding)
+                .toggleStyle(.switch)
+                .tint(WordPalTheme.forest)
+            HStack(spacing: 6) {
+                Text("间隔")
+                    .font(.caption)
+                    .foregroundStyle(WordPalTheme.inkMuted)
+                TextField("", text: minutesBinding)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 48)
+                    .disabled(!enabled.wrappedValue)
+                    .onSubmit(onSubmitMinutes)
+                Text("分钟")
+                    .font(.caption)
+                    .foregroundStyle(WordPalTheme.inkMuted)
+                Spacer(minLength: 0)
+            }
+            .opacity(enabled.wrappedValue ? 1 : 0.45)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(WordPalTheme.paperRaised)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(WordPalTheme.paperLine.opacity(0.7), lineWidth: 1)
+                )
+        )
     }
 
     private var llmSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("LLM").font(.headline)
+            WordPalSectionHeader(title: "LLM")
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Base URL")
+                    .foregroundStyle(WordPalTheme.ink)
                 TextField("", text: $llm.baseURL)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 480)
                     .onChange(of: llm.baseURL) { _, new in AppState.shared.settings.llmBaseURL = new }
                 Text("如 https://api.deepseek.com/v1")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(WordPalTheme.inkMuted)
             }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("模型")
+                    .foregroundStyle(WordPalTheme.ink)
                 TextField("", text: $llm.model)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 480)
                     .onChange(of: llm.model) { _, new in AppState.shared.settings.llmModel = new }
                 Text("如 deepseek-chat")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(WordPalTheme.inkMuted)
             }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("API Key")
+                    .foregroundStyle(WordPalTheme.ink)
                 SecureField("", text: $llm.apiKey)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 480)
                     .onChange(of: llm.apiKey) { _, new in AppState.shared.settings.llmAPIKey = new }
                 Text("保存在本机；仅用于你主动提交的词或句")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(WordPalTheme.inkMuted)
             }
 
-            HStack {
+            HStack(spacing: 10) {
                 Button("测试连接") { llm.testConnection() }
-                Text(llm.testResult).font(.caption)
+                    .buttonStyle(WordPalSecondaryButtonStyle())
+                Text(llm.testResult)
+                    .font(.caption)
+                    .foregroundStyle(WordPalTheme.inkMuted)
             }
             Text("兼容 OpenAI 接口：DeepSeek / 通义 / OpenAI 等均可。")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(WordPalTheme.inkMuted)
         }
+        .wordPalCard()
     }
 }
 
@@ -390,26 +600,51 @@ final class PetSettingsViewModel: ObservableObject {
     @Published var importError = ""
     @Published var selectedPetId: String?
     @Published var previewFrames: [String: [CGImage]] = [:]
+    @Published var previewsLoading = false
     static let previewFPS: Double = 6
+    private var previewLoadTask: Task<Void, Never>?
 
     init() {
         selectedPetId = AppState.shared.settings.selectedPetId
-        reloadPreviews()
     }
 
+    /// 打开设置时只同步选中项，不重扫宠物、不抽帧。
     func reload() {
         importError = ""
         selectedPetId = AppState.shared.settings.selectedPetId
-        AppState.shared.refresh()
-        reloadPreviews()
     }
 
-    func reloadPreviews() {
-        var map: [String: [CGImage]] = [:]
-        for pack in AppState.shared.pets {
-            map[pack.id] = (try? AppState.shared.petLibrary.frames(pack: pack, state: .idle)) ?? []
+    /// 进入宠物页时再懒加载预览；已有缓存且 id 集合一致则跳过。
+    func ensurePreviewsLoaded() {
+        let packs = AppState.shared.pets
+        let ids = Set(packs.map(\.id))
+        if !ids.isEmpty, Set(previewFrames.keys) == ids { return }
+        previewLoadTask?.cancel()
+        previewsLoading = true
+        previewLoadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var map = self.previewFrames
+            for pack in packs {
+                if Task.isCancelled { return }
+                if map[pack.id] != nil { continue }
+                map[pack.id] = (try? AppState.shared.petLibrary.frames(pack: pack, state: .idle)) ?? []
+                self.previewFrames = map
+                await Task.yield()
+            }
+            // 去掉已删除包的缓存
+            map = map.filter { ids.contains($0.key) }
+            self.previewFrames = map
+            self.previewsLoading = false
         }
-        previewFrames = map
+    }
+
+    func reloadPreviews(forcePetsRefresh: Bool = false) {
+        if forcePetsRefresh {
+            AppState.shared.refreshPets(force: true)
+            AppState.shared.ensureDefaultPetSelection()
+        }
+        previewFrames = [:]
+        ensurePreviewsLoaded()
     }
 
     func selectPet(_ id: String) {
@@ -454,8 +689,7 @@ final class PetSettingsViewModel: ObservableObject {
                 try FileManager.default.copyItem(at: url, to: dest)
             }
             _ = try AppState.shared.petLibrary.validate(directory: dest)
-            AppState.shared.refresh()
-            reloadPreviews()
+            reloadPreviews(forcePetsRefresh: true)
             CompanionPanelController.shared.refreshFrames()
             CompanionPanelController.shared.updateVisibility()
         } catch {
@@ -470,36 +704,83 @@ struct PetSettingsTab: View {
     @ObservedObject var viewModel: PetSettingsViewModel
 
     var body: some View {
-        VStack(alignment: .leading) {
-            List(state.pets) { pack in
-                HStack(spacing: 12) {
-                    if let frames = viewModel.previewFrames[pack.id], !frames.isEmpty {
-                        SpriteView(frames: frames, fps: PetSettingsViewModel.previewFPS)
-                            .frame(width: 48, height: 52)
-                    }
-                    VStack(alignment: .leading) {
-                        Text(pack.displayName).bold()
-                        Text(pack.description).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer()
-                    if viewModel.selectedPetId == pack.id {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    } else {
-                        Button("选用") { viewModel.selectPet(pack.id) }
+        VStack(alignment: .leading, spacing: 12) {
+            WordPalSectionHeader(title: "宠物")
+
+            if viewModel.previewsLoading && viewModel.previewFrames.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("加载宠物预览…")
+                        .font(.caption)
+                        .foregroundStyle(WordPalTheme.inkMuted)
+                }
+            }
+
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(state.pets) { pack in
+                        let selected = viewModel.selectedPetId == pack.id
+                        HStack(spacing: 12) {
+                            if let frames = viewModel.previewFrames[pack.id], !frames.isEmpty {
+                                SpriteView(frames: frames, fps: PetSettingsViewModel.previewFPS)
+                                    .frame(width: 48, height: 52)
+                            } else {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(WordPalTheme.paperLine.opacity(0.45))
+                                    .frame(width: 48, height: 52)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(pack.displayName)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(WordPalTheme.ink)
+                                Text(pack.description)
+                                    .font(.caption)
+                                    .foregroundStyle(WordPalTheme.inkMuted)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            if selected {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(WordPalTheme.forest)
+                            } else {
+                                Button("选用") { viewModel.selectPet(pack.id) }
+                                    .buttonStyle(WordPalSecondaryButtonStyle())
+                            }
+                        }
+                        .padding(10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(selected ? WordPalTheme.forestSoft : WordPalTheme.paperRaised)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(
+                                            selected ? WordPalTheme.forest.opacity(0.4) : WordPalTheme.paperLine.opacity(0.7),
+                                            lineWidth: 1
+                                        )
+                                )
+                        )
                     }
                 }
             }
+
             if !viewModel.importError.isEmpty {
-                Text(viewModel.importError).font(.caption).foregroundStyle(.red)
+                Text(viewModel.importError)
+                    .font(.caption)
+                    .foregroundStyle(WordPalTheme.danger)
             }
-            HStack {
+            HStack(spacing: 10) {
                 Button("导入宠物包…") { viewModel.importPack() }
+                    .buttonStyle(WordPalPrimaryButtonStyle())
                 Button("打开宠物目录") { NSWorkspace.shared.open(state.petLibrary.directory) }
+                    .buttonStyle(WordPalSecondaryButtonStyle())
             }
-            Text("支持 petdex.dev 下载的宠物包（文件夹或 zip），v1/v2 精灵图自动识别。")
-                .font(.caption).foregroundStyle(.secondary)
+            Text("可选用安装包内置预设；也可导入 petdex.dev 宠物包（文件夹或 zip），v1/v2 自动识别。本机已有同名包不会被预设覆盖。")
+                .font(.caption)
+                .foregroundStyle(WordPalTheme.inkMuted)
         }
-        .padding()
+        .padding(20)
+        .background(WordPalTheme.paper)
+        .onAppear { viewModel.ensurePreviewsLoaded() }
         .dropDestination(for: URL.self) { urls, _ in
             for url in urls { viewModel.importURL(url) }
             return true

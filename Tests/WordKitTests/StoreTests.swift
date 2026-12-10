@@ -90,6 +90,28 @@ import FSRS
         #expect(try store.word(forTerm: "offline")?.needsDefinition == false)
     }
 
+    @Test func testRelatedFormsPersistAndUpdate() throws {
+        let forms = [
+            RelatedForm(term: "approved", meaning: "经审批的"),
+            RelatedForm(term: "approve", meaning: "批准"),
+            RelatedForm(term: "extra", meaning: "应被截断"),
+        ]
+        let id = try store.insertWord(
+            Word(term: "approval", contextMeaning: "批准", relatedForms: forms),
+            card: scheduler.newCard()
+        )
+        let saved = try store.word(forTerm: "approval")
+        #expect(saved?.relatedForms.count == 2)
+        #expect(saved?.relatedForms.map(\.term) == ["approved", "approve"])
+
+        try store.updateDefinition(
+            wordId: id, phonetic: "/əˈpruːvl/", pos: "n.",
+            contextMeaning: "批准", generalMeaning: "批准",
+            relatedForms: [RelatedForm(term: "approving", meaning: "赞成的")]
+        )
+        #expect(try store.word(id: id)?.relatedForms.map(\.term) == ["approving"])
+    }
+
     @Test func testResetProgress() throws {
         let id = try store.insertWord(Word(term: "reset"), card: scheduler.newCard())
         try store.setStatus(wordId: id, status: .graduated)
