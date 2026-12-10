@@ -1,15 +1,14 @@
 # 单词本 WordPal
 
-macOS 桌面生词本：快捷键存词（支持整句 LLM 语境提取），FSRS 间隔重复，桌面伙伴提醒复习；可选喝水 / 站立气泡提醒。
+macOS 桌面生词本：快捷键存词（支持整句 LLM 语境提取），FSRS 间隔重复记忆，桌面伙伴趣味互动提醒；
 
 **要求：** macOS 14+
 
 ## 功能概览
 
 - ⌃⌥W（可改）唤起存词；整句交给 OpenAI 兼容 LLM 抽词
-- FSRS 复习：空格翻面，1 / 2 / 3 自评；再按空格可直接「认识」
-- 桌面伙伴：到期招手、复习动作、健康提醒气泡
-- 设置：模型、音色（默认优先 Karen en-AU）、健康提醒、保持率等
+- FSRS 间隔复习记忆
+- 桌面伙伴：支持自定义伙伴形象，日常趣味互动提醒
 
 ## 构建运行
 
@@ -48,8 +47,6 @@ open build/WordPal-0.1.5.dmg
 swift test -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 swift build
 ```
-
-设计文档：`docs/superpowers/specs/`
 
 ## 许可证
 
