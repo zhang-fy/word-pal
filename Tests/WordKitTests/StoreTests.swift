@@ -19,6 +19,17 @@ import FSRS
         #expect(try store.word(forTerm: "missing") == nil)
     }
 
+    @Test func testAllWordsWithDue() throws {
+        let now = Date()
+        var card = scheduler.newCard(now: now)
+        card.due = now.addingTimeInterval(600)
+        _ = try store.insertWord(Word(term: "alpha"), card: card)
+        let entries = try store.allWordsWithDue()
+        #expect(entries.count == 1)
+        #expect(entries[0].0.term == "alpha")
+        #expect(abs(entries[0].1.timeIntervalSince(card.due)) < 0.5)
+    }
+
     @Test func testDueWordsRespectsStatusAndTime() throws {
         let now = Date()
         var card = scheduler.newCard()
@@ -40,8 +51,7 @@ import FSRS
         try store.saveReview(wordId: id, card: r.card, entry: r.entry, status: r.status, leechCount: r.card.lapses)
         let ratings = try store.recentRatings(wordId: id, limit: 5)
         #expect(ratings == [3])
-        // 新卡插入时 due 即为当前时间：若 saveReview 未更新 card，60 秒后仍会到期。
-        // FSRS-6 good 后 due 至少在几分钟以后（短期步）或几天以后（长期），60 秒安全。
+        // 复习后 due 应由 FSRS 推后；60 秒内不应仍到期（新卡首次延迟 10 分钟，Good 后更晚）。
         #expect(try store.dueWords(now: now.addingTimeInterval(60), limit: 5).isEmpty)
         // status / leechCount 落库
         let saved = try store.word(forTerm: "identity")

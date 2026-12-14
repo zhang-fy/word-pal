@@ -7,6 +7,14 @@ import FSRS
     let scheduler = Scheduler(retention: 0.9)
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+    @Test func testNewCardFirstDueIsDelayed() {
+        let created = now
+        let card = scheduler.newCard(now: created)
+        let expected = created.addingTimeInterval(TimeInterval(Scheduler.firstReviewDelayMinutes * 60))
+        #expect(abs(card.due.timeIntervalSince(expected)) < 0.5)
+        #expect(Scheduler.firstReviewDelayMinutes == 10)
+    }
+
     @Test func testAgainSchedulesSoonerThanGood() throws {
         // swift-fsrs 中新卡（.new）评 Again 不增加 lapses（仅 review 态遗忘时 +1），
         // 故从 review 态卡开始，保持测试意图：遗忘使 lapses+1 且 Again 比 Good 更早到期。

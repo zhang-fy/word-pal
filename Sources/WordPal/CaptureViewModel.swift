@@ -102,6 +102,7 @@ final class CaptureViewModel: ObservableObject {
             if duplicates.contains(c.term) { continue }
             var card = scheduler.newCard()
             if todayCount >= settings.dailyNewLimit {
+                // 超过每日上限：推到明天，覆盖「首次 10 分钟」延迟
                 card.due = tomorrow
             } else {
                 todayCount += 1

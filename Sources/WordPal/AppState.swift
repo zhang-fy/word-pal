@@ -12,6 +12,8 @@ final class AppState: ObservableObject {
     let petLibrary: PetLibrary
     @Published var dueCount = 0
     @Published var words: [Word] = []
+    /// 词库展示用：wordId → 下次复习时间
+    @Published var dueByWordId: [Int64: Date] = [:]
     @Published var pets: [PetPack] = []
     @Published var reminderPaused = false
     /// 宠物目录签名（子目录名+修改时间）；未变则跳过昂贵的 validate/scan。
@@ -53,7 +55,9 @@ final class AppState: ObservableObject {
 
     func refreshLibrary() {
         dueCount = (try? store.dueWords(now: Date(), limit: 999).count) ?? 0
-        words = (try? store.allWords()) ?? []
+        let entries = (try? store.allWordsWithDue()) ?? []
+        words = entries.map(\.0)
+        dueByWordId = Dictionary(uniqueKeysWithValues: entries.map { ($0.0.id, $0.1) })
     }
 
     func refreshPets(force: Bool = false) {

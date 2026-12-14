@@ -5,7 +5,7 @@ import SwiftUI
 import WordKit
 
 @MainActor
-final class SettingsController {
+final class SettingsController: NSObject, NSWindowDelegate {
     static let shared = SettingsController()
     private var window: NSWindow?
     private let general = GeneralSettingsViewModel()
@@ -21,6 +21,7 @@ final class SettingsController {
             )
             w.title = "设置"
             w.isReleasedWhenClosed = false
+            w.delegate = self
             WordPalTheme.applyLightAppearance(to: w)
             w.contentView = NSHostingView(rootView: SettingsView(general: general, llm: llm, pet: pet))
             w.center()
@@ -34,6 +35,10 @@ final class SettingsController {
         pet.reload()
         CompanionPanelController.shared.ensureOnScreen()
         CompanionPanelController.shared.updateVisibility()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        pet.releasePreviewMemory()
     }
 }
 
@@ -599,9 +604,9 @@ final class LLMSettingsViewModel: ObservableObject {
 final class PetSettingsViewModel: ObservableObject {
     @Published var importError = ""
     @Published var selectedPetId: String?
-    @Published var previewFrames: [String: [CGImage]] = [:]
+    /// 每包只留一张缩小缩略图，避免把整页 idle 动画帧堆在设置里。
+    @Published var previewThumbnails: [String: CGImage] = [:]
     @Published var previewsLoading = false
-    static let previewFPS: Double = 6
     private var previewLoadTask: Task<Void, Never>?
 
     init() {
@@ -618,22 +623,21 @@ final class PetSettingsViewModel: ObservableObject {
     func ensurePreviewsLoaded() {
         let packs = AppState.shared.pets
         let ids = Set(packs.map(\.id))
-        if !ids.isEmpty, Set(previewFrames.keys) == ids { return }
+        if !ids.isEmpty, Set(previewThumbnails.keys) == ids { return }
         previewLoadTask?.cancel()
         previewsLoading = true
         previewLoadTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            var map = self.previewFrames
+            var map = self.previewThumbnails
             for pack in packs {
                 if Task.isCancelled { return }
                 if map[pack.id] != nil { continue }
-                map[pack.id] = (try? AppState.shared.petLibrary.frames(pack: pack, state: .idle)) ?? []
-                self.previewFrames = map
+                map[pack.id] = try? AppState.shared.petLibrary.previewThumbnail(pack: pack)
+                self.previewThumbnails = map
                 await Task.yield()
             }
-            // 去掉已删除包的缓存
             map = map.filter { ids.contains($0.key) }
-            self.previewFrames = map
+            self.previewThumbnails = map
             self.previewsLoading = false
         }
     }
@@ -643,8 +647,15 @@ final class PetSettingsViewModel: ObservableObject {
             AppState.shared.refreshPets(force: true)
             AppState.shared.ensureDefaultPetSelection()
         }
-        previewFrames = [:]
+        previewThumbnails = [:]
         ensurePreviewsLoaded()
+    }
+
+    /// 关掉设置时可调用，尽快释放预览图。
+    func releasePreviewMemory() {
+        previewLoadTask?.cancel()
+        previewThumbnails = [:]
+        previewsLoading = false
     }
 
     func selectPet(_ id: String) {
@@ -707,7 +718,7 @@ struct PetSettingsTab: View {
         VStack(alignment: .leading, spacing: 12) {
             WordPalSectionHeader(title: "宠物")
 
-            if viewModel.previewsLoading && viewModel.previewFrames.isEmpty {
+            if viewModel.previewsLoading && viewModel.previewThumbnails.isEmpty {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("加载宠物预览…")
@@ -721,8 +732,10 @@ struct PetSettingsTab: View {
                     ForEach(state.pets) { pack in
                         let selected = viewModel.selectedPetId == pack.id
                         HStack(spacing: 12) {
-                            if let frames = viewModel.previewFrames[pack.id], !frames.isEmpty {
-                                SpriteView(frames: frames, fps: PetSettingsViewModel.previewFPS)
+                            if let thumb = viewModel.previewThumbnails[pack.id] {
+                                Image(nsImage: NSImage(cgImage: thumb, size: NSSize(width: 48, height: 52)))
+                                    .resizable()
+                                    .interpolation(.high)
                                     .frame(width: 48, height: 52)
                             } else {
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)

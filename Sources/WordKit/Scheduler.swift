@@ -4,12 +4,17 @@ import FSRS
 public struct Scheduler: Sendable {
     private let fsrs: FSRS
 
+    /// 新词首次到期延迟：避免刚存入就立刻弹复习；学习步仍由 FSRS 接管后续间隔。
+    public static let firstReviewDelayMinutes = 10
+
     public init(retention: Double = 0.9) {
         self.fsrs = FSRS(parameters: FSRSParameters(requestRetention: retention, w: FSRSDefaults.defaultWv6))
     }
 
-    public func newCard() -> Card {
-        FSRSDefaults().createEmptyCard()
+    public func newCard(now: Date = Date()) -> Card {
+        var card = FSRSDefaults().createEmptyCard(now: now)
+        card.due = now.addingTimeInterval(TimeInterval(Self.firstReviewDelayMinutes * 60))
+        return card
     }
 
     public struct Outcome: Sendable {

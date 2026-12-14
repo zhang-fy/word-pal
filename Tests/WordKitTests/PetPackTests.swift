@@ -76,9 +76,15 @@ import UniformTypeIdentifiers
         let dir = try makePack(id: "idle-only", sheet: sheet)
         let pack = try PetLibrary(directory: tmp).validate(directory: dir)
         let lib = PetLibrary(directory: tmp)
-        #expect(try lib.frames(pack: pack, state: .idle).count == 6)
+        let idle = try lib.frames(pack: pack, state: .idle)
+        #expect(idle.count == 6)
+        #expect(idle[0].width == PetLibrary.companionFrameWidth)
+        #expect(idle[0].height == PetLibrary.companionFrameHeight)
         // waving 行全透明 → 回退 idle 的 6 帧
         #expect(try lib.frames(pack: pack, state: .waving).count == 6)
+        let thumb = try lib.previewThumbnail(pack: pack)
+        #expect(thumb.width == PetLibrary.previewFrameWidth)
+        #expect(thumb.height == PetLibrary.previewFrameHeight)
     }
 
     @Test func testV2LayoutDetected() throws {

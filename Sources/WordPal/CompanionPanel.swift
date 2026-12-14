@@ -43,7 +43,9 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
     static let shared = CompanionPanelController()
     let model = CompanionModel()
     private var panel: NSPanel?
-    private var frameCache: [String: [CGImage]] = [:]
+    /// 只缓存「当前宠物」的少量状态帧（已是缩小图）；换宠物时整表清空。
+    private var frameCache: [PetState: [CGImage]] = [:]
+    private var cachedPackId: String?
     private var happyTask: Task<Void, Never>?
     private var sadTask: Task<Void, Never>?
     private var ambientLoopTask: Task<Void, Never>?
@@ -55,7 +57,7 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
     private static let ambientPool: [PetState] = [.running, .waiting, .waving]
     private static let ambientDuration: Duration = .seconds(2)
     private static let failedDuration: Duration = .milliseconds(1500)
-    private static let wellnessDuration: Duration = .seconds(2.5)
+    private static let wellnessDuration: Duration = .seconds(6)
 
     enum WellnessCue {
         case water, stand
@@ -147,18 +149,30 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
             model.hasPet = false
             model.frames = []
             lastAnimKey = nil
+            frameCache.removeAll(keepingCapacity: false)
+            cachedPackId = nil
             return
+        }
+        if cachedPackId != pack.id {
+            frameCache.removeAll(keepingCapacity: false)
+            cachedPackId = pack.id
+            lastAnimKey = nil
         }
         model.hasPet = true
         let state = currentState
         let key = pack.id + ":" + String(state.rawValue)
         if key == lastAnimKey, !model.frames.isEmpty { return }
         lastAnimKey = key
-        if let cached = frameCache[key] {
+        if let cached = frameCache[state] {
             model.frames = cached
         } else {
             let frames = (try? AppState.shared.petLibrary.frames(pack: pack, state: state)) ?? []
-            frameCache[key] = frames
+            // 限制缓存状态数，避免拖动/ambient 把所有行都堆在内存里
+            if frameCache.count >= 4 {
+                let keep: Set<PetState> = [state, .idle]
+                frameCache = frameCache.filter { keep.contains($0.key) }
+            }
+            frameCache[state] = frames
             model.frames = frames
         }
         model.fps = (state == .idle || state == .waiting || state == .review) ? 6 : 8
@@ -370,17 +384,19 @@ final class CompanionPanelController: NSObject, NSWindowDelegate {
         showToast(Self.emptyQueueLines.randomElement()!)
     }
 
-    func showToast(_ text: String) {
+    /// - Parameter visibleSeconds: 气泡保持可见的秒数（不含弹出/收起动画）。
+    func showToast(_ text: String, visibleSeconds: Double = 2.4) {
         toastTask?.cancel()
         model.toastPopped = false
         model.toast = text
         WellnessScheduler.shared.noteExternalToast()
+        let hold = max(1.0, visibleSeconds)
         toastTask = Task { [weak self] in
             // 下一拍再弹开，触发 spring
             try? await Task.sleep(for: .milliseconds(30))
             guard !Task.isCancelled else { return }
             await MainActor.run { self?.model.toastPopped = true }
-            try? await Task.sleep(for: .seconds(2.4))
+            try? await Task.sleep(for: .seconds(hold))
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self else { return }

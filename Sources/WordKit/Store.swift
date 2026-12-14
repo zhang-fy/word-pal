@@ -171,6 +171,23 @@ public final class Store: @unchecked Sendable {
         }
     }
 
+    /// 词库列表用：单词 + 下次复习时间（无 card 行时退回 createdAt）。
+    public func allWordsWithDue() throws -> [(Word, Date)] {
+        try dbQueue.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT word.*, card.dueAt AS dueAt FROM word
+                LEFT JOIN card ON card.wordId = word.id
+                ORDER BY word.createdAt DESC
+                """)
+            return rows.map { row in
+                let word = Self.word(from: row)
+                let dueRaw: Double? = row["dueAt"]
+                let due = dueRaw.map { Date(timeIntervalSince1970: $0) } ?? word.createdAt
+                return (word, due)
+            }
+        }
+    }
+
     public func setStatus(wordId: Int64, status: WordStatus) throws {
         try dbQueue.write { db in
             try db.execute(sql: "UPDATE word SET status = ? WHERE id = ?", arguments: [status.rawValue, wordId])

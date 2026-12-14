@@ -87,8 +87,12 @@ import WordKit
         #expect(dep.sentence == sentence && dep.contextMeaning == "弃用" && !dep.needsDefinition)
         #expect(state.refreshCount == refreshBefore + 1)
         #expect(CapturePanelController.shared.closeCount == closeBefore + 1)
+        // 新词首次到期延迟 10 分钟：当下不应进队列，延迟后应到期
         let dueNow = try store.dueWords(now: Date(), limit: 99).map { $0.0.term }
-        #expect(dueNow.contains("deprecated"))
+        #expect(!dueNow.contains("deprecated"))
+        let afterDelay = Date().addingTimeInterval(TimeInterval(Scheduler.firstReviewDelayMinutes * 60 + 5))
+        let dueLater = try store.dueWords(now: afterDelay, limit: 99).map { $0.0.term }
+        #expect(dueLater.contains("deprecated"))
 
         // 3) 每日上限：limit=1，今日已 2 词 → 新词 due=明天
         state.settings.dailyNewLimit = 1

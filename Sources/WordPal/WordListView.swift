@@ -128,6 +128,11 @@ struct WordListView: View {
                         .foregroundStyle(WordPalTheme.inkMuted)
                         .lineLimit(2)
                 }
+                if word.status != .archived, let due = state.dueByWordId[word.id] {
+                    Text(nextReviewLabel(due: due, status: word.status))
+                        .font(.caption2)
+                        .foregroundStyle(WordPalTheme.inkMuted)
+                }
             }
             Spacer(minLength: 8)
             statusBadge(word.status)
@@ -163,6 +168,37 @@ struct WordListView: View {
                 state.refresh()
             }
         }
+    }
+
+    private func nextReviewLabel(due: Date, status: WordStatus) -> String {
+        let now = Date()
+        if status == .graduated {
+            return "抽查 \(Self.formatDue(due, now: now))"
+        }
+        if due <= now {
+            return "下次复习：已到期"
+        }
+        return "下次复习 \(Self.formatDue(due, now: now))"
+    }
+
+    private static func formatDue(_ due: Date, now: Date) -> String {
+        let cal = Calendar.current
+        let time = due.formatted(date: .omitted, time: .shortened)
+        if cal.isDateInToday(due) {
+            let mins = max(1, Int(ceil(due.timeIntervalSince(now) / 60)))
+            if due > now, mins < 60 {
+                return "今天 \(time)（约 \(mins) 分钟后）"
+            }
+            return "今天 \(time)"
+        }
+        if cal.isDateInTomorrow(due) {
+            return "明天 \(time)"
+        }
+        if cal.isDate(due, equalTo: now, toGranularity: .year) {
+            let md = due.formatted(.dateTime.month().day())
+            return "\(md) \(time)"
+        }
+        return due.formatted(date: .abbreviated, time: .shortened)
     }
 
     private func statusBadge(_ s: WordStatus) -> some View {

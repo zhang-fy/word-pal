@@ -75,7 +75,8 @@ final class WellnessScheduler {
         lastToastAt = Date()
         let cue: CompanionPanelController.WellnessCue = (kind == .water) ? .water : .stand
         CompanionPanelController.shared.playWellnessCue(cue)
-        CompanionPanelController.shared.showToast(line)
+        // 健康提醒文案稍长，多留一会儿方便看清
+        CompanionPanelController.shared.showToast(line, visibleSeconds: 6)
     }
 
     private func canShowToast() -> Bool {
