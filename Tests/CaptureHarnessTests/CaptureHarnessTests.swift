@@ -149,6 +149,26 @@ import WordKit
         vm.confirm()
         #expect(try store.allWords().count == before)
 
+        // 6) 变形词还原为原型入库；再查同一变形视为重复
+        state.llm = mockLLM(content: #"{"words":[{"term":"measurement","phonetic":"/ˈmeʒəmənt/","pos":"n.","contextMeaning":"测量","generalMeaning":"测量","relatedForms":[{"term":"measured","meaning":"测量过的"}]}]}"#)
+        vm.prepare()
+        vm.input = "measurements"
+        vm.submit()
+        try await waitPhase(vm)
+        #expect(vm.candidates.map { $0.term } == ["measurement"])
+        #expect(vm.candidates[0].relatedForms.map(\.term).contains("measurements"))
+        vm.confirm()
+        #expect(try store.word(forTerm: "measurement") != nil)
+        #expect(try store.word(forTerm: "measurements") == nil)
+        vm.prepare()
+        vm.input = "measurements"
+        vm.submit()
+        try await waitPhase(vm)
+        #expect(vm.duplicates == ["measurement"])
+        let beforeLemma = try store.allWords().count
+        vm.confirm()
+        #expect(try store.allWords().count == beforeLemma)
+
         // 7) 世代守卫回归：loading 中 prepare()，旧 Task 完成不污染新会话
         let slowEncoded = String(data: try! JSONEncoder().encode(#"{"words":[{"term":"staleword","phonetic":"/s/","pos":"n.","contextMeaning":"旧词","generalMeaning":"旧词"}]}"#), encoding: .utf8)!
         MockURLProtocol.handler = { request in

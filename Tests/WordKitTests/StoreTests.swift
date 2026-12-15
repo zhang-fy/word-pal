@@ -104,6 +104,8 @@ import FSRS
         let forms = [
             RelatedForm(term: "approved", meaning: "经审批的"),
             RelatedForm(term: "approve", meaning: "批准"),
+            RelatedForm(term: "approving", meaning: "赞成的"),
+            RelatedForm(term: "approvals", meaning: "复数"),
             RelatedForm(term: "extra", meaning: "应被截断"),
         ]
         let id = try store.insertWord(
@@ -111,8 +113,8 @@ import FSRS
             card: scheduler.newCard()
         )
         let saved = try store.word(forTerm: "approval")
-        #expect(saved?.relatedForms.count == 2)
-        #expect(saved?.relatedForms.map(\.term) == ["approved", "approve"])
+        #expect(saved?.relatedForms.count == 4)
+        #expect(saved?.relatedForms.map(\.term) == ["approved", "approve", "approving", "approvals"])
 
         try store.updateDefinition(
             wordId: id, phonetic: "/əˈpruːvl/", pos: "n.",

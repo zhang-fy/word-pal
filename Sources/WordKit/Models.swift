@@ -16,7 +16,7 @@ public struct RelatedForm: Codable, Sendable, Equatable, Hashable {
 }
 
 public enum RelatedForms {
-    public static let maxCount = 2
+    public static let maxCount = 4
 
     /// 截断、去空、去与主词重复、按 term 去重（大小写不敏感）。
     public static func sanitize(_ forms: [RelatedForm], primaryTerm: String) -> [RelatedForm] {
@@ -34,6 +34,21 @@ public enum RelatedForms {
             if out.count >= maxCount { break }
         }
         return out
+    }
+
+    /// 用户查的是变形词时，把原输入补进变形列表（排在最前），再按主词做清洗。
+    public static func attachingQueriedForm(
+        _ forms: [RelatedForm],
+        queried: String,
+        lemma: String
+    ) -> [RelatedForm] {
+        let queriedTerm = queried.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !queriedTerm.isEmpty else { return sanitize(forms, primaryTerm: lemma) }
+        var merged = forms
+        if queriedTerm.lowercased() != lemma.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            merged.insert(RelatedForm(term: queriedTerm, meaning: ""), at: 0)
+        }
+        return sanitize(merged, primaryTerm: lemma)
     }
 
     public static func encodeJSON(_ forms: [RelatedForm]) -> String {

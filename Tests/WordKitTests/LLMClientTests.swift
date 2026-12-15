@@ -64,10 +64,17 @@ final class MockURLProtocol: URLProtocol {
         #expect(c.relatedForms.isEmpty)
     }
 
+    @Test func testDefineAttachesQueriedInflection() async throws {
+        mockResponse(content: #"{"words":[{"term":"measurement","phonetic":"","pos":"n.","contextMeaning":"测量","generalMeaning":"测量","relatedForms":[{"term":"measured","meaning":"测量过的"}]}]}"#)
+        let c = try await client.define(term: "measurements")
+        #expect(c.term == "measurement")
+        #expect(c.relatedForms.map(\.term) == ["measurements", "measured"])
+    }
+
     @Test func testParseSanitizesRelatedForms() throws {
         let content = #"{"words":[{"term":"approval","phonetic":"","pos":"n.","contextMeaning":"批准","generalMeaning":"批准","relatedForms":[{"term":"approval","meaning":"自身"},{"term":"approved","meaning":"经审批的"},{"term":"approve","meaning":"批准"},{"term":"approving","meaning":"多出"}]}]}"#
         let words = try LLMClient.parseCandidates(content)
-        #expect(words[0].relatedForms.map(\.term) == ["approved", "approve"])
+        #expect(words[0].relatedForms.map(\.term) == ["approved", "approve", "approving"])
     }
 
     @Test func testHTTPErrorThrows() async {

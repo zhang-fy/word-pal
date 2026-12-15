@@ -166,6 +166,18 @@ struct CandidateListView: View {
                             Text("\(c.pos) \(c.contextMeaning)")
                                 .font(.callout)
                                 .foregroundStyle(WordPalTheme.ink.opacity(0.85))
+                            if viewModel.input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                                != c.term.lowercased(),
+                               !viewModel.input.contains(" ") {
+                                Text("已还原为原型，输入的是 \(viewModel.input.trimmingCharacters(in: .whitespacesAndNewlines))")
+                                    .font(.caption2)
+                                    .foregroundStyle(WordPalTheme.inkMuted)
+                            }
+                            if !c.relatedForms.isEmpty {
+                                Text("变形：" + c.relatedForms.map(\.term).joined(separator: "、"))
+                                    .font(.caption2)
+                                    .foregroundStyle(WordPalTheme.inkMuted)
+                            }
                         }
                     }
                     .toggleStyle(.checkbox)

@@ -30,8 +30,8 @@ struct ModelsTests {
         let c = try JSONDecoder().decode(CaptureCandidate.self, from: json)
         #expect(c.relatedForms.count == 3)
         let sanitized = RelatedForms.sanitize(c.relatedForms, primaryTerm: c.term)
-        #expect(sanitized.count == 2)
-        #expect(sanitized.map(\.term) == ["approved", "approve"])
+        #expect(sanitized.count == 3)
+        #expect(sanitized.map(\.term) == ["approved", "approve", "approving"])
     }
 
     @Test func testRelatedFormsSanitizeDropsPrimaryAndDupes() {
@@ -44,6 +44,22 @@ struct ModelsTests {
         ]
         let out = RelatedForms.sanitize(forms, primaryTerm: "approval")
         #expect(out.map(\.term) == ["approved", "approving"])
+    }
+
+    @Test func testRelatedFormsSanitizeCapsAtFour() {
+        let forms = (1...6).map { RelatedForm(term: "form\($0)", meaning: "") }
+        let out = RelatedForms.sanitize(forms, primaryTerm: "lemma")
+        #expect(out.count == 4)
+        #expect(out.map(\.term) == ["form1", "form2", "form3", "form4"])
+    }
+
+    @Test func testAttachingQueriedFormPutsInputFirst() {
+        let out = RelatedForms.attachingQueriedForm(
+            [RelatedForm(term: "measured", meaning: "测量过的")],
+            queried: "measurements",
+            lemma: "measurement"
+        )
+        #expect(out.map(\.term) == ["measurements", "measured"])
     }
 
     @Test func testWordStatusRawValues() {
